@@ -1,0 +1,272 @@
+'use strict';
+// ============================================================================
+//  Carte : géométrie isométrique décalée, génération procédurale
+// ============================================================================
+
+// --- RNG déterministe -------------------------------------------------------
+function mulberry32(a) {
+  return function () {
+    a |= 0; a = a + 0x6D2B79F5 | 0;
+    let t = Math.imul(a ^ a >>> 15, 1 | a);
+    t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t;
+    return ((t ^ t >>> 14) >>> 0) / 4294967296;
+  };
+}
+let RNG = mulberry32(Date.now() & 0xffffffff);
+const rand = () => RNG();
+const randInt = (n) => Math.floor(RNG() * n);
+const pick = (arr) => arr[Math.floor(RNG() * arr.length)];
+const chance = (p) => RNG() < p;
+const clamp = (v, a, b) => v < a ? a : v > b ? b : v;
+function shuffle(a) { for (let i = a.length - 1; i > 0; i--) { const j = randInt(i + 1); [a[i], a[j]] = [a[j], a[i]]; } return a; }
+function hash2(x, y, s) { let h = (x * 374761393 + y * 668265263 + s * 2246822519) | 0; h = Math.imul(h ^ (h >>> 13), 1274126177); return ((h ^ (h >>> 16)) >>> 0) / 4294967296; }
+
+// --- Géométrie --------------------------------------------------------------
+// Les tuiles sont stockées en grille décalée (col, row) de W x H.
+// Coordonnées « diamant » (a, b) : écran x = (a-b)*TW/2, y = (a+b)*TH/2.
+const DIRS = [[-1, -1], [0, -1], [1, -1], [1, 0], [1, 1], [0, 1], [-1, 1], [-1, 0]]; // N, NE, E, SE, S, SW, W, NW
+const DIR_NAMES = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'];
+
+const MAP = {
+  W: 0, H: 0, N: 0,
+  A: null, B: null, nb: null, radius: null,
+  init(W, H) {
+    this.W = W; this.H = H; this.N = W * H;
+    this.A = new Int32Array(this.N); this.B = new Int32Array(this.N);
+    for (let r = 0; r < H; r++) for (let c = 0; c < W; c++) {
+      const i = r * W + c, o = r & 1;
+      this.A[i] = (r + 2 * c + o) / 2; this.B[i] = (r - 2 * c - o) / 2;
+    }
+    this.nb = new Int32Array(this.N * 8).fill(-1);
+    for (let i = 0; i < this.N; i++) for (let d = 0; d < 8; d++) this.nb[i * 8 + d] = this.fromD(this.A[i] + DIRS[d][0], this.B[i] + DIRS[d][1]);
+    // rayon de ville : « croix grasse » de 21 cases (diamant 5x5 sans les coins)
+    this.cityOffsets = [];
+    for (let da = -2; da <= 2; da++) for (let db = -2; db <= 2; db++) {
+      if (Math.abs(da) === 2 && Math.abs(db) === 2) continue;
+      this.cityOffsets.push([da, db, Math.max(Math.abs(da), Math.abs(db))]);
+    }
+    this.cityOffsets.sort((p, q) => p[2] - q[2]);
+  },
+  fromD(a, b) {
+    const r = a + b;
+    if (r < 0 || r >= this.H) return -1;
+    const o = r & 1;
+    let c = (a - b - o) / 2;
+    c = ((c % this.W) + this.W) % this.W;
+    return r * this.W + c;
+  },
+  col(i) { return i % this.W; },
+  row(i) { return (i / this.W) | 0; },
+  neighbor(i, d) { return this.nb[i * 8 + d]; },
+  neighbors(i) { const out = []; for (let d = 0; d < 8; d++) { const n = this.nb[i * 8 + d]; if (n >= 0) out.push(n); } return out; },
+  // les 4 voisins par arête (NE, SE, SW, NW) -> directions 1,3,5,7
+  dist(i, j) {
+    const da = this.A[j] - this.A[i], db = this.B[j] - this.B[i], W = this.W;
+    let best = 1e9;
+    for (let k = -1; k <= 1; k++) best = Math.min(best, Math.max(Math.abs(da + k * W), Math.abs(db - k * W)));
+    return best;
+  },
+  // delta diamant le plus court (pour orientation / rayon)
+  delta(i, j) {
+    const da = this.A[j] - this.A[i], db = this.B[j] - this.B[i], W = this.W;
+    let best = null, bd = 1e9;
+    for (let k = -1; k <= 1; k++) { const x = da + k * W, y = db - k * W, d = Math.max(Math.abs(x), Math.abs(y)); if (d < bd) { bd = d; best = [x, y]; } }
+    return best;
+  },
+  cityTiles(i) {
+    const out = [];
+    for (const [da, db] of this.cityOffsets) { const t = this.fromD(this.A[i] + da, this.B[i] + db); if (t >= 0) out.push(t); }
+    return out;
+  },
+  inRadius(i, r) {
+    const out = [];
+    for (let da = -r; da <= r; da++) for (let db = -r; db <= r; db++) { const t = this.fromD(this.A[i] + da, this.B[i] + db); if (t >= 0) out.push(t); }
+    return out;
+  },
+  // position monde (pixels, échelle de base) du centre de la tuile
+  worldX(i, TW) { const r = this.row(i), c = this.col(i); return c * TW + (r & 1) * TW / 2 + TW / 2; },
+  worldY(i, TH) { return this.row(i) * TH / 2 + TH / 2; },
+};
+
+// --- Bruit de valeur 3D (pour carte cylindrique sans couture) --------------
+function makeNoise(seed) {
+  const perm = new Uint8Array(512), rnd = mulberry32(seed);
+  const p = [...Array(256).keys()];
+  for (let i = 255; i > 0; i--) { const j = Math.floor(rnd() * (i + 1)); [p[i], p[j]] = [p[j], p[i]]; }
+  for (let i = 0; i < 512; i++) perm[i] = p[i & 255];
+  const vals = new Float32Array(256); for (let i = 0; i < 256; i++) vals[i] = rnd();
+  const fade = t => t * t * (3 - 2 * t);
+  const lerp = (a, b, t) => a + (b - a) * t;
+  const v = (x, y, z) => vals[perm[(perm[(perm[x & 255] + y) & 511] + z) & 511]];
+  function n3(x, y, z) {
+    const xi = Math.floor(x), yi = Math.floor(y), zi = Math.floor(z);
+    const xf = fade(x - xi), yf = fade(y - yi), zf = fade(z - zi);
+    const x0 = lerp(v(xi, yi, zi), v(xi + 1, yi, zi), xf), x1 = lerp(v(xi, yi + 1, zi), v(xi + 1, yi + 1, zi), xf);
+    const x2 = lerp(v(xi, yi, zi + 1), v(xi + 1, yi, zi + 1), xf), x3 = lerp(v(xi, yi + 1, zi + 1), v(xi + 1, yi + 1, zi + 1), xf);
+    return lerp(lerp(x0, x1, yf), lerp(x2, x3, yf), zf);
+  }
+  return function fbm(x, y, z, oct = 5) {
+    let s = 0, a = 1, f = 1, n = 0;
+    for (let o = 0; o < oct; o++) { s += a * n3(x * f, y * f, z * f); n += a; a *= 0.5; f *= 2.03; }
+    return s / n;
+  };
+}
+
+// --- Génération ------------------------------------------------------------
+function generateMap(opts) {
+  const { W, H, seed, landPct = 0.36, mode = 'continents' } = opts;
+  MAP.init(W, H);
+  const N = W * H;
+  const noise = makeNoise(seed), noise2 = makeNoise(seed + 77), noise3 = makeNoise(seed + 991);
+  const elev = new Float32Array(N), temp = new Float32Array(N), wet = new Float32Array(N);
+  const R = W / (2 * Math.PI); // rayon du cylindre (en cases)
+  const freq = mode === 'archipel' ? 0.16 : mode === 'pangee' ? 0.07 : 0.1;
+  for (let i = 0; i < N; i++) {
+    const r = MAP.row(i), c = MAP.col(i);
+    const x = c + (r & 1) * 0.5, y = r * 0.5;
+    const ang = x / W * Math.PI * 2;
+    const cx = Math.cos(ang) * R, cz = Math.sin(ang) * R;
+    let e = noise(cx * freq + 10, y * freq, cz * freq + 10, 6);
+    // relief : bosses de continents
+    const lat = Math.abs((r / (H - 1)) * 2 - 1);
+    if (mode === 'pangee') {
+      const cxm = Math.cos(ang - 1.2) * 0.5 + 0.5; e = e * 0.75 + cxm * 0.25;
+    }
+    e -= Math.pow(lat, 3) * 0.35; // moins de terres aux pôles
+    elev[i] = e;
+    temp[i] = 1 - lat + (noise2(cx * 0.12, y * 0.12, cz * 0.12, 3) - 0.5) * 0.35;
+    wet[i] = noise3(cx * 0.11 + 5, y * 0.11 + 3, cz * 0.11, 4);
+  }
+  // seuil pour % de terres
+  const sorted = Array.from(elev).sort((a, b) => a - b);
+  const sea = sorted[Math.floor(N * (1 - landPct))];
+  const landVals = sorted.slice(Math.floor(N * (1 - landPct)));
+  const mountT = landVals[Math.floor(landVals.length * 0.92)];
+  const hillT = landVals[Math.floor(landVals.length * 0.80)];
+
+  const tiles = new Array(N);
+  for (let i = 0; i < N; i++) {
+    const e = elev[i], t = temp[i], w = wet[i];
+    const r = MAP.row(i);
+    let ter;
+    if (e < sea) ter = 'ocean';
+    else if (e >= mountT) ter = 'mount';
+    else if (e >= hillT) ter = t < 0.18 ? 'tundra' : 'hills';
+    else if (t < 0.1) ter = 'glacier';
+    else if (t < 0.22) ter = w > 0.55 ? 'forest' : 'tundra';
+    else if (t > 0.78 && w < 0.42) ter = 'desert';
+    else if (t > 0.74 && w > 0.6) ter = 'jungle';
+    else if (w > 0.66 && e < sea + 0.025) ter = 'swamp';
+    else if (w > 0.58) ter = 'forest';
+    else if (t > 0.62 && w < 0.36) ter = 'desert';
+    else ter = w > 0.47 ? 'grass' : 'plains';
+    if (r <= 1 || r >= H - 2) ter = (r === 0 || r === H - 1 || chance(0.6)) ? 'glacier' : (ter === 'ocean' ? 'ocean' : 'tundra');
+    tiles[i] = { t: ter, sp: -1, river: 0, riverTo: -1, road: 0, irr: 0, mine: 0, hut: 0 };
+  }
+  // lissage : supprimer les cases d'océan isolées dans les terres, et petits bruits
+  for (let i = 0; i < N; i++) {
+    const n = MAP.neighbors(i);
+    const water = n.filter(j => tiles[j].t === 'ocean').length;
+    if (tiles[i].t === 'ocean' && water <= 1) tiles[i].t = 'grass';
+  }
+  // rivières : depuis collines/montagnes vers la mer
+  const sources = [];
+  for (let i = 0; i < N; i++) if ((tiles[i].t === 'hills' || tiles[i].t === 'mount') && wet[i] > 0.45) sources.push(i);
+  shuffle(sources);
+  const nRivers = Math.floor(N / 160);
+  let made = 0;
+  for (const s of sources) {
+    if (made >= nRivers) break;
+    let cur = s, path = [cur], ok = false;
+    const seen = new Set([cur]);
+    for (let step = 0; step < 30; step++) {
+      // descendre vers l'élévation la plus basse (voisins orthogonaux d'arête uniquement pour un tracé propre)
+      let best = -1, be = 1e9;
+      for (const d of [1, 3, 5, 7]) {
+        const n = MAP.neighbor(cur, d); if (n < 0 || seen.has(n)) continue;
+        const v = elev[n] + hash2(n, step, seed) * 0.02;
+        if (v < be) { be = v; best = n; }
+      }
+      if (best < 0) break;
+      if (tiles[best].t === 'ocean' || tiles[best].river) { path.push(best); ok = true; break; }
+      path.push(best); seen.add(best); cur = best;
+    }
+    if (ok && path.length >= 4) {
+      made++;
+      for (let k = 0; k < path.length - 1; k++) {
+        const ti = tiles[path[k]];
+        ti.river = 1; ti.riverTo = path[k + 1];
+        if (ti.t === 'mount') ti.t = 'hills';
+        if (ti.t === 'glacier') ti.t = 'tundra';
+      }
+    }
+  }
+  // ressources spéciales (motif pseudo-régulier comme dans les classiques)
+  for (let i = 0; i < N; i++) {
+    const ti = tiles[i], def = TERRAIN[ti.t];
+    if (!def.sp) continue;
+    if (ti.t === 'ocean') {
+      const coastal = MAP.neighbors(i).some(j => tiles[j].t !== 'ocean');
+      if (!coastal) continue;
+      if (hash2(i, 3, seed) < 0.12) ti.sp = hash2(i, 5, seed) < 0.6 ? 0 : 1;
+    } else if (hash2(i, 7, seed) < 0.085) ti.sp = Math.floor(hash2(i, 9, seed) * def.sp.length);
+  }
+  // ruines / villages tribaux
+  for (let i = 0; i < N; i++) {
+    const ti = tiles[i];
+    if (ti.t !== 'ocean' && ti.t !== 'glacier' && hash2(i, 13, seed) < 0.022) ti.hut = 1;
+  }
+  return tiles;
+}
+
+// Calcul d'une « valeur de site » pour fonder une ville
+function siteValue(tiles, i, forAI = false) {
+  const t = tiles[i];
+  if (t.t === 'ocean' || t.t === 'glacier' || t.t === 'mount') return -1;
+  let v = 0, food = 0, coast = 0;
+  for (const j of MAP.cityTiles(i)) {
+    const tj = tiles[j], def = TERRAIN[tj.t];
+    let f = def.f, s = def.s, tr = def.t;
+    if (tj.sp >= 0) { const sp = def.sp[tj.sp]; f += sp.f; s += sp.s; tr += sp.t; }
+    if (tj.river) tr += 1;
+    const d = MAP.dist(i, j);
+    const w = d === 0 ? 2 : d === 1 ? 1.3 : 1;
+    v += w * (f * 2.2 + s * 1.5 + tr * 0.9);
+    food += f;
+    if (tj.t === 'ocean') coast++;
+  }
+  if (coast > 0 && coast < 10) v += 6;
+  if (coast >= 13) v -= 25;
+  if (t.river) v += 8;
+  if (t.t === 'hills') v += 6;
+  if (t.t === 'grass' || t.t === 'plains') v += 5;
+  if (t.t === 'swamp' || t.t === 'jungle' || t.t === 'forest') v -= 10;
+  if (food < 18) v -= (18 - food) * 2;
+  return v;
+}
+
+function pickStarts(tiles, n, seed) {
+  const N = tiles.length;
+  const cands = [];
+  for (let i = 0; i < N; i++) {
+    const r = MAP.row(i);
+    if (r < 6 || r > MAP.H - 7) continue;
+    const t = tiles[i].t;
+    if (t !== 'grass' && t !== 'plains' && t !== 'hills') continue;
+    // assez de terres alentour
+    let land = 0; for (const j of MAP.inRadius(i, 3)) if (tiles[j].t !== 'ocean') land++;
+    if (land < 26) continue;
+    cands.push([i, siteValue(tiles, i) + hash2(i, 21, seed) * 10]);
+  }
+  cands.sort((a, b) => b[1] - a[1]);
+  let minD = Math.floor(Math.sqrt(N / n) * 0.62);
+  while (minD > 3) {
+    const starts = [];
+    for (const [i] of cands) {
+      if (starts.every(s => MAP.dist(s, i) >= minD)) starts.push(i);
+      if (starts.length === n) return starts;
+    }
+    minD--;
+  }
+  return cands.slice(0, n).map(c => c[0]);
+}

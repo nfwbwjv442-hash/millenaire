@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>Millénaire</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="description" content="Jeu de stratégie au tour par tour : bâtissez une civilisation de l’Antiquité à l’ère spatiale.">
+<meta name="theme-color" content="#0b0e13">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Millénaire">
+<meta name="format-detection" content="telephone=no">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+<div id="app">
+  <canvas id="map" aria-label="Carte du monde"></canvas>
+  <header id="top"></header>
+  <div id="toasts" aria-live="polite"></div>
+  <div id="mini-wrap">
+    <canvas id="mini" aria-label="Minicarte"></canvas>
+  </div>
+  <div id="hud-tools">
+    <button id="btn-mini" class="icon-btn" aria-label="Afficher ou masquer la minicarte">🗺️</button>
+    <button id="btn-center" class="icon-btn" aria-label="Centrer sur l’unité">🎯</button>
+  </div>
+  <footer id="bottom">
+    <div id="unitpanel"></div>
+    <button id="btn-end"><span class="e-ico">⏳</span><span class="e-lab">Fin du tour</span></button>
+  </footer>
+  <div id="aiturn"><span class="spin"></span>Les autres civilisations jouent…</div>
+  <div id="city"></div>
+  <div id="modals"></div>
+  <div id="title"></div>
+  <div id="loading"><div class="t-mark">⌖</div><p>Le monde prend forme…</p></div>
+</div>
+<script src="js/data.js"></script>
+<script src="js/map.js"></script>
+<script src="js/game.js"></script>
+<script src="js/ai.js"></script>
+<script src="js/audio.js"></script>
+<script src="js/render.js"></script>
+<script src="js/ui.js"></script>
+<script src="js/main.js"></script>
+</body>
+</html>
