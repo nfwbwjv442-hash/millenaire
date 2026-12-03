@@ -16,6 +16,90 @@ const MINI_COL = {
   forest: '#3f7429', jungle: '#336a24', swamp: '#5b7449', hills: '#8a8f4c', mount: '#7d7868',
 };
 
+// ---------------------------------------------------------------------------
+// Icônes dessinées des unités modernes (repère 64 × 64)
+// ---------------------------------------------------------------------------
+const ART_STEEL = ['#c9d1da', '#8e9aa7', '#55606c', '#2c333b'];
+function artPath(x, pts, fill, stroke = 'rgba(15,18,22,.9)', lw = 1.6) {
+  x.beginPath(); x.moveTo(pts[0], pts[1]); for (let i = 2; i < pts.length; i += 2) x.lineTo(pts[i], pts[i + 1]); x.closePath();
+  if (fill) { x.fillStyle = fill; x.fill(); } if (stroke) { x.strokeStyle = stroke; x.lineWidth = lw; x.stroke(); }
+}
+function artRect(x, X, Y, w, h, fill, r = 1.5) {
+  x.beginPath(); x.roundRect ? x.roundRect(X, Y, w, h, r) : x.rect(X, Y, w, h);
+  x.fillStyle = fill; x.fill(); x.strokeStyle = 'rgba(15,18,22,.9)'; x.lineWidth = 1.4; x.stroke();
+}
+function artWater(x, y) {
+  x.strokeStyle = 'rgba(160,215,255,.95)'; x.lineWidth = 2;
+  x.beginPath(); for (let i = 0; i <= 64; i += 8) { x.moveTo(i - 4, y); x.quadraticCurveTo(i, y + 3, i + 4, y); } x.stroke();
+}
+function artHull(x, y, len, high, bowX) {
+  // coque grise, proue effilée à droite
+  const g = x.createLinearGradient(0, y - high, 0, y + 4);
+  g.addColorStop(0, ART_STEEL[1]); g.addColorStop(1, ART_STEEL[2]);
+  artPath(x, [bowX - len, y - high, bowX, y - high - 2, bowX - 6, y + 3, bowX - len + 3, y + 3], g);
+  x.strokeStyle = '#7a2a24'; x.lineWidth = 1.6; x.beginPath(); x.moveTo(bowX - len + 3, y + 1.5); x.lineTo(bowX - 5.5, y + 1.5); x.stroke();
+}
+function artTurret(x, cx, cy, dir = 1, barrels = 2, len = 9) {
+  x.strokeStyle = ART_STEEL[3]; x.lineWidth = 1.6;
+  for (let b = 0; b < barrels; b++) { const yy = cy - 1 + b * 2 - (barrels - 1); x.beginPath(); x.moveTo(cx, yy); x.lineTo(cx + dir * len, yy - 1.2); x.stroke(); }
+  artPath(x, [cx - 4, cy + 2, cx - 3, cy - 2.5, cx + 3, cy - 2.5, cx + 4, cy + 2], ART_STEEL[0]);
+}
+const UNIT_ART = {
+  // Char d'assaut : chenilles, galets, caisse et tourelle à long canon
+  armor(x) {
+    artRect(x, 8, 38, 46, 12, '#3a3f2c', 6);
+    x.fillStyle = '#6f7552';
+    for (let i = 0; i < 6; i++) { x.beginPath(); x.arc(14 + i * 7, 44, 3, 0, 7); x.fill(); x.strokeStyle = '#1e2117'; x.lineWidth = 1; x.stroke(); }
+    const g = x.createLinearGradient(0, 28, 0, 40); g.addColorStop(0, '#9aa26b'); g.addColorStop(1, '#5c6338');
+    artPath(x, [6, 38, 12, 30, 52, 30, 58, 38], g);
+    x.strokeStyle = '#2b2f1d'; x.lineWidth = 3; x.beginPath(); x.moveTo(36, 23); x.lineTo(60, 21); x.stroke();
+    x.strokeStyle = '#2b2f1d'; x.lineWidth = 4; x.beginPath(); x.moveTo(58, 21.2); x.lineTo(61, 21); x.stroke();
+    const t = x.createLinearGradient(0, 16, 0, 30); t.addColorStop(0, '#a9b178'); t.addColorStop(1, '#646c3d');
+    artPath(x, [18, 30, 21, 20, 28, 16, 40, 17, 44, 23, 44, 30], t);
+    x.fillStyle = '#2b2f1d'; x.fillRect(27, 13, 6, 3.5);
+  },
+  // Destroyer : coque basse et fine, une tourelle avant, passerelle, cheminée inclinée, mât
+  destroyer(x) {
+    artWater(x, 47);
+    artHull(x, 44, 54, 6, 61);
+    artPath(x, [22, 38, 22, 31, 34, 31, 36, 38], ART_STEEL[0]);             // superstructure
+    artPath(x, [33, 31, 33, 26, 38, 26, 39, 31], ART_STEEL[1]);             // passerelle
+    x.fillStyle = '#1f2a36'; x.fillRect(34.5, 27.3, 3.5, 1.6);
+    artPath(x, [17, 38, 19, 28, 24, 28, 23, 38], '#5b6672');                // cheminée
+    x.fillStyle = '#1c1f24'; x.fillRect(19, 28, 5, 2.2);
+    x.strokeStyle = ART_STEEL[3]; x.lineWidth = 1.3; x.beginPath(); x.moveTo(29, 31); x.lineTo(29, 15); x.moveTo(25, 19); x.lineTo(33, 19); x.stroke();
+    artTurret(x, 46, 36, 1, 1, 9);
+    artTurret(x, 12, 36, -1, 1, 6);
+  },
+  // Navire de ligne : longue coque massive, trois tourelles à canons doubles, haute superstructure
+  battleship(x) {
+    artWater(x, 50);
+    artHull(x, 47, 60, 9, 63);
+    artPath(x, [20, 38, 20, 30, 40, 30, 42, 38], ART_STEEL[0]);
+    artPath(x, [26, 30, 27, 22, 35, 22, 36, 30], ART_STEEL[1]);
+    artPath(x, [28.5, 22, 29, 15, 33, 15, 33.5, 22], ART_STEEL[0]);
+    x.fillStyle = '#1f2a36'; x.fillRect(28, 24, 7, 1.6); x.fillRect(29.5, 17, 3, 1.4);
+    x.strokeStyle = ART_STEEL[3]; x.lineWidth = 1.2; x.beginPath(); x.moveTo(31, 15); x.lineTo(31, 7); x.stroke();
+    artPath(x, [16, 38, 17.5, 29, 22, 29, 21, 38], '#5b6672');
+    x.fillStyle = '#1c1f24'; x.fillRect(17.5, 29, 4.5, 2);
+    artTurret(x, 47, 37, 1, 2, 11);
+    artTurret(x, 54, 39, 1, 2, 8);
+    artTurret(x, 9, 38, -1, 2, 7);
+  },
+  // Transport de troupes : coque grise, pont chargé de caisses, mâts de charge, passerelle à l'arrière
+  transport(x) {
+    artWater(x, 49);
+    artHull(x, 46, 56, 8, 61);
+    artPath(x, [8, 38, 8, 26, 20, 26, 20, 38], ART_STEEL[0]);
+    x.fillStyle = '#1f2a36'; for (let i = 0; i < 3; i++) x.fillRect(10 + i * 3.5, 29, 2.2, 2);
+    artPath(x, [10, 26, 11, 20, 18, 20, 18, 26], ART_STEEL[1]);
+    artRect(x, 24, 32, 9, 6, '#7a6a48', 1); artRect(x, 34, 32, 9, 6, '#6b7a4c', 1); artRect(x, 29, 26, 9, 6, '#7a6a48', 1);
+    x.strokeStyle = ART_STEEL[3]; x.lineWidth = 1.4;
+    x.beginPath(); x.moveTo(47, 38); x.lineTo(47, 16); x.moveTo(47, 18); x.lineTo(37, 25); x.moveTo(37, 25); x.lineTo(37, 29); x.stroke();
+    artRect(x, 46, 32, 8, 6, '#6b7a4c', 1);
+  },
+};
+
 const R = {
   canvas: null, ctx: null, dpr: 1, vw: 0, vh: 0,
   cam: { x: 0, y: 0, z: 1 },
@@ -140,6 +224,23 @@ const R = {
       }
     }
     return c;
+  },
+  // ------------------------------------------------------------------ icônes dessinées (unités modernes)
+  // Dessin vectoriel dans un carré de 64 × 64, à la place d'un emoji peu lisible.
+  unitArt(type, px = 52) {
+    const draw = UNIT_ART[type]; if (!draw) return null;
+    const key = 'art:' + type + px;
+    if (this.emoji[key]) return this.emoji[key];
+    const c = document.createElement('canvas'); c.width = c.height = Math.round(px * 1.3);
+    const x = c.getContext('2d'); const k = c.width / 64; x.scale(k, k);
+    x.lineJoin = 'round'; x.lineCap = 'round';
+    draw(x);
+    this.emoji[key] = c;
+    return c;
+  },
+  unitArtURL(type) {
+    const c = this.unitArt(type, 52); if (!c) return null;
+    return c._url || (c._url = c.toDataURL());
   },
   emojiSprite(ch, px = 40) {
     const key = ch + px;
@@ -564,7 +665,7 @@ const R = {
       const tw = x.measureText(txt).width, isz = icon ? fs2 * 1.2 : 0, w2 = tw + isz + (icon ? 3 * z : 0) + pad * 2;
       const px = sx - w2 / 2;
       x.fillStyle = 'rgba(12,14,20,.72)'; this.rrect(x, px, py, w2, fs2 * 1.45, 3 * z); x.fill();
-      if (icon) x.drawImage(this.emojiSprite(icon, 40), px + pad, py + fs2 * 0.12, isz, isz);
+      if (icon) x.drawImage((c.prod.kind === 'unit' && this.unitArt(c.prod.id)) || this.emojiSprite(icon, 40), px + pad, py + fs2 * 0.12, isz, isz);
       x.fillStyle = c.prod ? '#e9dfc4' : '#ffd34d'; x.textAlign = 'left';
       x.fillText(txt, px + pad + isz + (icon ? 3 * z : 0), py + fs2 * 0.76);
     }
@@ -591,7 +692,7 @@ const R = {
     x.quadraticCurveTo(bx, top + s * 0.86, bx, top + s * 0.62); x.lineTo(bx, top + 3 * z); x.quadraticCurveTo(bx, top, bx + 3 * z, top); x.closePath();
     x.fill();
     x.lineWidth = 1.2 * z; x.strokeStyle = u.done || u.mv <= 0 && u.owner === G.human ? 'rgba(0,0,0,.6)' : 'rgba(255,255,255,.85)'; x.stroke();
-    const e = this.emojiSprite(d.icon, 40), es = s * 0.78;
+    const art = this.unitArt(u.type), e = art || this.emojiSprite(d.icon, 40), es = s * (art ? 0.9 : 0.78);
     if ((u.mv <= 0 || u.fort || u.sentry) && u.owner === G.human) x.globalAlpha = 0.6;
     x.drawImage(e, sx - es / 2, top + s * 0.42 - es / 2, es, es);
     x.globalAlpha = 1;

@@ -133,7 +133,7 @@ const UNITS_RAW = [
   ['cavalry',   'Cavalerie',      8, 3, 2, 20, 1, 60, 'tactics',      'armor',      'horse', '🎖️'],
   ['artillery', 'Artillerie',    10, 1, 1, 20, 2, 50, 'machinetools', null,         'siege', '🎯'],
   ['mechinf',   'Infanterie méca.',6, 6, 3, 30, 1, 50, 'mobilewar',   null,         '', '🚙'],
-  ['armor',     'Blindés',       10, 5, 3, 30, 1, 80, 'mobilewar',    null,         '', '🛡'],
+  ['armor',     'Blindés',       10, 5, 3, 30, 1, 80, 'mobilewar',    null,         '', '🚜'],
   // Marine
   ['trireme',   'Trirème',        1, 1, 3, 10, 1, 40, 'maps',         'caravel',    'sea coast carry2', '🛶'],
   ['caravel',   'Caravelle',      2, 1, 3, 10, 1, 40, 'navigation',   'galleon',    'sea carry3', '⛵'],
@@ -156,6 +156,16 @@ const UNITS = UNITS_RAW.map(([id, name, a, d, mv, hp, fp, cost, tech, obs, flags
   };
 });
 const UNIT = Object.fromEntries(UNITS.map(u => [u.id, u]));
+
+// Ressources stratégiques (case spéciale exploitée par une mine) et ce qui en a besoin
+const RESOURCES = {
+  iron: { name: 'Fer',      icon: '⛓️', sp: 'Fer',      price: 3 },
+  coal: { name: 'Charbon',  icon: '⚫', sp: 'Charbon',  price: 4 },
+  oil:  { name: 'Pétrole',  icon: '🛢️', sp: 'Pétrole',  price: 6 },
+};
+const RES_NEEDS = { legion: 'iron', knights: 'iron', cannon: 'iron', artillery: 'iron', ironclad: 'coal', armor: 'oil', destroyer: 'oil', battleship: 'oil' };
+for (const [id, r] of Object.entries(RES_NEEDS)) UNIT[id].res = r;
+const DEAL_TURNS = 20;
 
 // ---------------------------------------------------------------------------
 // Bâtiments & Merveilles
@@ -211,7 +221,9 @@ const WONDERS_RAW = [
 ];
 const WONDERS = WONDERS_RAW.map(([id, name, cost, tech, desc, icon]) =>
   ({ id, name, cost, upkeep: 0, tech, req: null, desc, icon, wonder: true }));
+const BUILD_RES = { factory: 'coal', powerplant: 'oil' };
 const BUILD = Object.fromEntries([...BUILDINGS, ...WONDERS].map(b => [b.id, b]));
+for (const [id, r] of Object.entries(BUILD_RES)) BUILD[id].res = r;
 
 // ---------------------------------------------------------------------------
 // Gouvernements

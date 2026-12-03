@@ -113,12 +113,48 @@ function makeNoise(seed) {
 }
 
 // --- Génération ------------------------------------------------------------
+// Masses de terre : centres d'îles ou de continents, placés loin les uns des autres.
+// Chaque case appartient à la masse la plus « forte » ; le relief vient du bruit.
+let LAST_ISLANDS = null;
+function placeLandmasses(mode, civs, seed) {
+  const rnd = mulberry32(seed ^ 0x2f6b), N = MAP.N;
+  const list = [];
+  if (mode === 'archipel') {
+    const big = civs + 1 + Math.floor(rnd() * 3), small = civs * 2 + Math.floor(rnd() * 4);
+    for (let k = 0; k < big; k++) list.push(0.85 + rnd() * 0.45);
+    for (let k = 0; k < small; k++) list.push(0.35 + rnd() * 0.25);
+  } else {
+    const big = civs <= 3 ? 2 : civs <= 6 ? 2 + Math.floor(rnd() * 2) : 3;
+    for (let k = 0; k < big; k++) list.push(2.2 + rnd() * 0.9);
+    for (let k = 0; k < 3 + Math.floor(rnd() * 3); k++) list.push(0.45 + rnd() * 0.3);
+  }
+  // échelle : rayon de base pour que la somme des surfaces corresponde à la carte
+  const base = Math.sqrt(N / list.reduce((s, w) => s + w * w * 4, 0)) * 0.95;
+  const centers = [];
+  for (const w of list) {
+    const r = Math.max(2, w * base);
+    let placed = false;
+    for (let sep = 1.15; sep > 0.45 && !placed; sep -= 0.1) {
+      for (let tries = 0; tries < 400; tries++) {
+        const i = Math.floor(rnd() * N), row = MAP.row(i);
+        const margin = Math.min(MAP.H * 0.2, 4 + r * 0.8);
+        if (row < margin || row > MAP.H - 1 - margin) continue;
+        if (centers.every(c => MAP.dist(c.i, i) >= (c.r + r) * sep + 2)) { centers.push({ i, r }); placed = true; break; }
+      }
+    }
+  }
+  return centers;
+}
+
 function generateMap(opts) {
-  const { W, H, seed, landPct = 0.36, mode = 'continents' } = opts;
+  const { W, H, seed, landPct = 0.36, mode = 'continents', civs = 5 } = opts;
   MAP.init(W, H);
   const N = W * H;
   const noise = makeNoise(seed), noise2 = makeNoise(seed + 77), noise3 = makeNoise(seed + 991);
   const elev = new Float32Array(N), temp = new Float32Array(N), wet = new Float32Array(N);
+  const blobs = mode === 'archipel' || mode === 'continents';
+  const centers = blobs ? placeLandmasses(mode, civs, seed) : [];
+  const owner = new Int16Array(N).fill(-1), relief = new Float32Array(N);
   const R = W / (2 * Math.PI); // rayon du cylindre (en cases)
   const freq = mode === 'archipel' ? 0.16 : mode === 'pangee' ? 0.07 : 0.1;
   for (let i = 0; i < N; i++) {
@@ -127,6 +163,14 @@ function generateMap(opts) {
     const ang = x / W * Math.PI * 2;
     const cx = Math.cos(ang) * R, cz = Math.sin(ang) * R;
     let e = noise(cx * freq + 10, y * freq, cz * freq + 10, 6);
+    relief[i] = e;
+    if (blobs) {
+      // distance à la masse de terre la plus proche (relative à son rayon) + côtes découpées par le bruit
+      let best = -9, bo = -1;
+      for (let k = 0; k < centers.length; k++) { const dd = MAP.delta(centers[k].i, i), v = 1 - Math.hypot(dd[0], dd[1]) / (centers[k].r * 1.15); if (v > best) { best = v; bo = k; } }
+      owner[i] = bo;
+      e = best + (e - 0.5) * (mode === 'archipel' ? 0.9 : 1.1);
+    }
     // relief : bosses de continents
     const lat = Math.abs((r / (H - 1)) * 2 - 1);
     if (mode === 'pangee') {
@@ -140,7 +184,7 @@ function generateMap(opts) {
   // seuil pour % de terres
   const sorted = Array.from(elev).sort((a, b) => a - b);
   const sea = sorted[Math.floor(N * (1 - landPct))];
-  const landVals = sorted.slice(Math.floor(N * (1 - landPct)));
+  const landVals = blobs ? Array.from(relief).filter((v, i) => elev[i] >= sea).sort((a, b) => a - b) : sorted.slice(Math.floor(N * (1 - landPct)));
   const mountT = landVals[Math.floor(landVals.length * 0.92)];
   const hillT = landVals[Math.floor(landVals.length * 0.80)];
 
@@ -149,9 +193,10 @@ function generateMap(opts) {
     const e = elev[i], t = temp[i], w = wet[i];
     const r = MAP.row(i);
     let ter;
+    const rv = blobs ? relief[i] : e;
     if (e < sea) ter = 'ocean';
-    else if (e >= mountT) ter = 'mount';
-    else if (e >= hillT) ter = t < 0.18 ? 'tundra' : 'hills';
+    else if (rv >= mountT) ter = 'mount';
+    else if (rv >= hillT) ter = t < 0.18 ? 'tundra' : 'hills';
     else if (t < 0.1) ter = 'glacier';
     else if (t < 0.22) ter = w > 0.55 ? 'forest' : 'tundra';
     else if (t > 0.78 && w < 0.42) ter = 'desert';
@@ -169,6 +214,14 @@ function generateMap(opts) {
     const water = n.filter(j => tiles[j].t === 'ocean').length;
     if (tiles[i].t === 'ocean' && water <= 1) tiles[i].t = 'grass';
   }
+  if (blobs) {
+    // détroits : deux masses de terre différentes ne se touchent jamais (même en diagonale)
+    for (let i = 0; i < N; i++) {
+      if (tiles[i].t === 'ocean') continue;
+      for (const j of MAP.neighbors(i)) if (tiles[j].t !== 'ocean' && owner[j] !== owner[i] && owner[i] > owner[j]) { tiles[i].t = 'ocean'; break; }
+    }
+  }
+  LAST_ISLANDS = mode === 'archipel' ? owner : null;
   // rivières : depuis collines/montagnes vers la mer
   const sources = [];
   for (let i = 0; i < N; i++) if ((tiles[i].t === 'hills' || tiles[i].t === 'mount') && wet[i] > 0.45) sources.push(i);
@@ -255,11 +308,25 @@ function pickStarts(tiles, n, seed) {
     if (t !== 'grass' && t !== 'plains' && t !== 'hills') continue;
     // assez de terres alentour
     let land = 0; for (const j of MAP.inRadius(i, 3)) if (tiles[j].t !== 'ocean') land++;
-    if (land < 26) continue;
+    if (land < (LAST_ISLANDS ? 18 : 26)) continue;
     cands.push([i, siteValue(tiles, i) + hash2(i, 21, seed) * 10]);
   }
   cands.sort((a, b) => b[1] - a[1]);
   let minD = Math.floor(Math.sqrt(N / n) * 0.62);
+  const isl = LAST_ISLANDS;
+  if (isl) {
+    // une masse de terre différente pour chacun tant qu'il y en a assez
+    let d2 = minD;
+    while (d2 > 3) {
+      const starts = [], used = new Set();
+      for (const [i] of cands) {
+        if (used.has(isl[i])) continue;
+        if (starts.every(s => MAP.dist(s, i) >= d2)) { starts.push(i); used.add(isl[i]); }
+        if (starts.length === n) return starts;
+      }
+      d2--;
+    }
+  }
   while (minD > 3) {
     const starts = [];
     for (const [i] of cands) {

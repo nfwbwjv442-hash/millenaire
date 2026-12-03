@@ -105,6 +105,15 @@ button:focus-visible, input:focus-visible, summary:focus-visible { outline: 2px 
   width: 44px; height: 44px; border-radius: 10px; display: grid; place-items: center; font-size: 24px; flex: none;
   border: 1.5px solid rgba(255,255,255,.7); box-shadow: inset 0 -8px 14px rgba(0,0,0,.3), 0 2px 6px rgba(0,0,0,.4);
 }
+.u-art { width: 86%; height: 86%; object-fit: contain; display: block; pointer-events: none; }
+.p-ico .u-art { width: 30px; height: 30px; margin: 0 auto; }
+.res-bar { display: flex; gap: 6px; flex-wrap: wrap; margin: 4px 0 8px; }
+.res-bar .res { padding: 5px 9px; border-radius: 9px; background: rgba(255,255,255,.05); border: 1px solid var(--line); font-variant-numeric: tabular-nums; }
+.res-bar .res b { color: var(--brass-hi); }
+.res-bar .res small { color: var(--muted); }
+.res-bar .res.none b { color: var(--bad); }
+.dim-row { opacity: .55; }
+.deals { font-size: 12.5px; color: var(--parch); margin: 4px 0; }
 .u-ico.sm { width: 34px; height: 34px; font-size: 18px; border-radius: 8px; }
 .unit-card.empty .u-ico { background: var(--panel-2); border-color: var(--line); }
 .u-info { display: flex; flex-direction: column; min-width: 0; }
@@ -330,6 +339,8 @@ button:focus-visible, input:focus-visible, summary:focus-visible { outline: 2px 
 .civ-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 6px; }
 .civ-pick { display: grid; grid-template-columns: 16px 1fr; grid-template-rows: auto auto; column-gap: 8px; align-items: center; text-align: left; padding: 8px 10px; border-radius: 12px; background: rgba(255,255,255,.04); border: 1px solid rgba(255,255,255,.08); }
 .civ-pick .flag { grid-row: span 2; }
+.civ-pick.random .flag { background: none; box-shadow: none; font-size: 15px; line-height: 1; }
+.surprise { margin-top: 8px; }
 .civ-pick small { color: var(--muted); font-size: 11.5px; }
 .civ-pick.on { border-color: var(--civ); background: color-mix(in srgb, var(--civ) 18%, transparent); box-shadow: 0 0 0 1px var(--civ) inset; }
 .t-foot { text-align: center; color: var(--muted); font-size: 12.5px; margin: 4px 0 0; }

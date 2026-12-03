@@ -28,7 +28,7 @@ function newGame(opts) {
   const landPct = opts.land === 'archipel' ? 0.3 : opts.land === 'pangee' ? 0.42 : 0.36;
   let tiles, starts;
   for (let attempt = 0; attempt < 8; attempt++) {
-    tiles = generateMap({ W: sz.W, H: sz.H, seed: seed + attempt * 101, landPct, mode: opts.land || 'continents' });
+    tiles = generateMap({ W: sz.W, H: sz.H, seed: seed + attempt * 101, landPct, mode: opts.land || 'continents', civs: rivals + 1 });
     starts = pickStarts(tiles, rivals + 1, seed + attempt);
     if (starts.length === rivals + 1) break;
   }
@@ -231,12 +231,119 @@ function moveUnitTo(u, tile) {
 }
 function cargoOf(ship) { return unitsAt(ship.tile).filter(x => x.carriedBy === ship.id); }
 
-function canBuildUnit(ci, type, city) {
+function canBuildUnit(ci, type, city, ignoreRes = false) {
   const d = UNIT[type], civ = G.civs[ci];
   if (d.tech && !civ.techs.includes(d.tech)) return false;
+  if (d.res && !ignoreRes && resFree(ci)[d.res] <= 0 && !(city && city.prod && city.prod.id === type)) return false;
   if (d.sea && city && !isCoastal(city.tile)) return false;
   if (d.obs) { const o = UNIT[d.obs]; if (o.tech && civ.techs.includes(o.tech) && type !== 'settlers' && type !== 'workers') return false; }
   if (type === 'settlers' && city && city.size < 2 && !(city.prod && city.prod.id === 'settlers')) return true;
+  return true;
+}
+// ---------------------------------------------------------------------------
+// Ressources stratégiques : une case de fer, charbon ou pétrole exploitée (mine, ou centre de ville)
+// sur votre territoire fournit 1 unité. Chaque unité ou bâtiment qui en a besoin en réserve 1 tant qu'il existe.
+// ---------------------------------------------------------------------------
+function tileResource(tile) {
+  const t = G.tiles[tile]; if (t.sp < 0) return null;
+  const sp = TERRAIN[t.t].sp[t.sp];
+  for (const [id, r] of Object.entries(RESOURCES)) if (r.sp === sp.name) return id;
+  return null;
+}
+// production propre : cases exploitées sur son territoire
+const _resCache = {};
+function resProduced(ci) {
+  const k = _resCache[ci], now = performance.now();
+  if (k && k.turn === G.turn && now - k.t < 300) return { ...k.v };
+  const v = resProducedRaw(ci); _resCache[ci] = { turn: G.turn, t: now, v };
+  return { ...v };
+}
+function resProducedRaw(ci) {
+  const out = { iron: 0, coal: 0, oil: 0 };
+  for (let i = 0; i < G.tiles.length; i++) {
+    if (G._owner[i] !== ci) continue;
+    const r = tileResource(i); if (!r) continue;
+    if (G.tiles[i].mine || cityAt(i)) out[r]++;
+  }
+  return out;
+}
+function resDeals() { return G.deals || (G.deals = []); }
+function resSupply(ci) {
+  const out = resProduced(ci);
+  for (const d of resDeals()) { if (d.to === ci) out[d.res]++; if (d.from === ci) out[d.res]--; }
+  return out;
+}
+function prodResource(p) { return p ? (p.kind === 'unit' ? UNIT[p.id].res : BUILD[p.id] && BUILD[p.id].res) || null : null; }
+function resUsed(ci) {
+  const out = { iron: 0, coal: 0, oil: 0 };
+  for (const u of civUnits(ci)) { const r = UNIT[u.type].res; if (r) out[r]++; }
+  for (const c of civCities(ci)) for (const b of c.buildings) { const r = BUILD[b] && BUILD[b].res; if (r) out[r]++; }
+  return out;
+}
+function resFree(ci) {
+  const s = resSupply(ci), u = resUsed(ci), out = {};
+  for (const r in RESOURCES) out[r] = s[r] - u[r];
+  return out;
+}
+function hasResourceFor(ci, p) { const r = prodResource(p); return !r || resFree(ci)[r] > 0; }
+
+// accords commerciaux (20 tours) : d.from cède 1 d.res à d.to, qui paie d.gpt 🪙 par tour (0 pour un troc)
+function makeDeal(from, to, res, gpt, link) {
+  const d = { id: G.nextId++, from, to, res, gpt, until: G.turn + DEAL_TURNS, link: link || 0 };
+  resDeals().push(d); return d;
+}
+function cancelDeal(d, why) {
+  const ids = new Set([d.id, d.link].filter(Boolean));
+  for (const x of resDeals()) if (x.link === d.id) ids.add(x.id);
+  const gone = resDeals().filter(x => ids.has(x.id));
+  G.deals = resDeals().filter(x => !ids.has(x.id));
+  for (const x of gone) EV.emit('dealEnded', x, why);
+}
+function processDeals() {
+  for (const d of [...resDeals()]) {
+    if (!resDeals().includes(d)) continue;
+    const a = G.civs[d.from], b = G.civs[d.to];
+    if (!a.alive || !b.alive) { cancelDeal(d, 'gone'); continue; }
+    if (atWar(d.from, d.to)) { cancelDeal(d, 'war'); continue; }
+    if (G.turn >= d.until) { cancelDeal(d, 'expired'); continue; }
+    if (d.gpt) {
+      if (b.gold < d.gpt) { cancelDeal(d, 'unpaid'); continue; }
+      b.gold -= d.gpt; a.gold += d.gpt;
+    }
+  }
+}
+// l'IA a-t-elle l'usage d'une ressource ? (une technologie connue la demande)
+function resWanted(ci, r) {
+  const civ = G.civs[ci];
+  return UNITS.some(u => u.res === r && (!u.tech || civ.techs.includes(u.tech))) || BUILDINGS.some(b => b.res === r && (!b.tech || civ.techs.includes(b.tech)));
+}
+
+// Amélioration d'une unité obsolète : dernière unité de la lignée dont on connaît la technologie
+function upgradeTarget(ci, type) {
+  const civ = G.civs[ci]; let nt = null, cur = type;
+  while (UNIT[cur].obs && UNIT[UNIT[cur].obs].tech && civ.techs.includes(UNIT[UNIT[cur].obs].tech)) { cur = UNIT[cur].obs; nt = cur; }
+  return nt;
+}
+function upgradeCost(u) {
+  const t = upgradeTarget(u.owner, u.type); if (!t) return 0;
+  return Math.max(10, UNIT[t].cost * 2 - UNIT[u.type].cost);
+}
+// possible dans une de ses villes, avec assez d'or
+function canUpgrade(u) {
+  const t = upgradeTarget(u.owner, u.type); if (!t || u.carriedBy) return false;
+  const c = cityAt(u.tile); if (!(c && c.owner === u.owner)) return false;
+  return upgradeResOk(u, t);
+}
+// la nouvelle unité demande une ressource que l'ancienne ne réservait pas déjà
+function upgradeResOk(u, t) {
+  const r = UNIT[t].res; return !r || UNIT[u.type].res === r || resFree(u.owner)[r] > 0;
+}
+function upgradeUnit(u) {
+  const t = upgradeTarget(u.owner, u.type), cost = upgradeCost(u), civ = G.civs[u.owner];
+  if (!t || civ.gold < cost) return false;
+  civ.gold -= cost;
+  const old = u.type; u.type = t; u.hp = UNIT[t].hp; u.mv = 0; u.fort = 0;
+  EV.emit('upgraded', u, old, 'gold');
   return true;
 }
 function isCoastal(tile) { return MAP.neighbors(tile).some(j => G.tiles[j].t === 'ocean'); }
@@ -371,6 +478,7 @@ function makeContact(a, b) {
 function setRelation(a, b, rel, reason) {
   const prev = G.civs[a].rel[b];
   G.civs[a].rel[b] = rel; G.civs[b].rel[a] = rel;
+  if (rel === 'war') for (const d of [...resDeals()]) if ((d.from === a && d.to === b) || (d.from === b && d.to === a)) cancelDeal(d, 'war');
   if (prev !== rel) {
     if (rel === 'war') { G.civs[b].attitude[a] = (G.civs[b].attitude[a] || 0) - 40; G.civs[a].warSince = G.civs[a].warSince || {}; G.civs[a].warSince[b] = G.turn; G.civs[b].warSince = G.civs[b].warSince || {}; G.civs[b].warSince[a] = G.turn; }
     if (rel === 'peace') {
@@ -760,9 +868,10 @@ function buyCost(c) {
   return Math.ceil(cost);
 }
 
-function canBuildBuilding(c, id) {
+function canBuildBuilding(c, id, ignoreRes = false) {
   const b = BUILD[id], civ = G.civs[c.owner];
   if (!b) return false;
+  if (b.res && !ignoreRes && !cityHas(c, id) && resFree(c.owner)[b.res] <= 0 && !(c.prod && c.prod.id === id)) return false;
   if (b.tech && !civ.techs.includes(b.tech)) return false;
   if (b.wonder) return !G.wonders[id] && !Object.values(G.cities).some(o => o.id !== c.id && o.owner === c.owner && o.prod && o.prod.id === id && false);
   if (cityHas(c, id)) return false;
@@ -889,7 +998,7 @@ function workOptions(u) {
   const t = G.tiles[u.tile], civ = G.civs[u.owner], out = [];
   if (t.t === 'ocean') return out;
   if (!t.road && WORK_TIME.road[t.t]) out.push('road');
-  if (t.road && !t.rail && WORK_TIME.rail[t.t] && civ.techs.includes('railroad') && !cityAt(u.tile)) out.push('rail');
+  if (t.road && !t.rail && WORK_TIME.rail[t.t] && civ.techs.includes('railroad') && !cityAt(u.tile) && resSupply(u.owner).coal > 0) out.push('rail');
   if (!t.irr && WORK_TIME.irr[t.t] && !cityAt(u.tile) && hasWaterAccess(u.tile)) out.push('irr');
   if (!t.mine && WORK_TIME.mine[t.t] && !cityAt(u.tile)) out.push('mine');
   if (WORK_TIME.clear[t.t] && !cityAt(u.tile)) out.push('clear');
@@ -989,6 +1098,11 @@ function processCity(c) {
     return;
   }
   const cost = prodCost(p) * (civ.human || civ.barbarian ? 1 : DIFFICULTY[G.diff].aiBonus === 1 ? 1 : 1 / DIFFICULTY[G.diff].aiBonus);
+  if (c.shields >= cost && !hasResourceFor(c.owner, p)) {
+    if (civ.human) EV.emit('needResource', c, prodResource(p));
+    else c.prod = aiChooseProduction(c);
+    return;
+  }
   if (c.shields >= cost) {
     if (p.kind === 'unit') {
       const d = UNIT[p.id];
@@ -1059,7 +1173,8 @@ function endCivTurn(ci) {
     for (const u of civUnits(ci)) {
       const d = UNIT[u.type];
       if (d.obs && UNIT[d.obs].tech && civ.techs.includes(UNIT[d.obs].tech)) {
-        let nt = d.obs; while (UNIT[nt].obs && UNIT[UNIT[nt].obs].tech && civ.techs.includes(UNIT[UNIT[nt].obs].tech)) nt = UNIT[nt].obs;
+        const nt = upgradeTarget(ci, u.type);
+        if (!upgradeResOk(u, nt)) continue;
         const old = u.type; u.type = nt; u.hp = UNIT[nt].hp;
         EV.emit('upgraded', u, old); break;
       }
@@ -1154,6 +1269,7 @@ async function runEndTurn() {
     try { endCivTurn(civ.idx); } catch (e) { console.error('end civ', e); }
   }
   spawnBarbarians();
+  try { processDeals(); } catch (e) { console.error('deals', e); }
   G.turn++;
   for (const civ of G.civs) if (civ.alive) startTurnUnits(civ.idx);
   for (const civ of G.civs) if (civ.alive && !civ.barbarian) checkElimination(civ.idx);

@@ -99,7 +99,7 @@ const UI = {
     const mvTxt = `${Math.floor(u.mv / 3)}${u.mv % 3 ? ' ' + (u.mv % 3) + '/3' : ''}/${maxMoves(u) / 3}`;
     const home = G.cities[u.home];
     panel.append(h('div', { class: 'unit-card' },
-      h('button', { class: 'u-ico', 'aria-label': 'Centrer la carte sur cette unité', style: { background: G.civs[u.owner].color }, onclick: () => { SFX.play('click'); R.centerOn(u.tile); R.dirty = true; R.miniDirty = true; } }, d.icon),
+      h('button', { class: 'u-ico', 'aria-label': 'Centrer la carte sur cette unité', style: { background: G.civs[u.owner].color }, onclick: () => { SFX.play('click'); R.centerOn(u.tile); R.dirty = true; R.miniDirty = true; } }, this.uIcon(u.type)),
       h('div', { class: 'u-info' },
         h('b', null, d.name, u.vet ? h('span', { class: 'vet' }, ' ★ vétéran') : ''),
         h('small', null, `⚔ ${d.a}  🛡 ${d.d}  👣 ${mvTxt}  ❤ ${u.hp}/${d.hp}`),
@@ -123,6 +123,18 @@ const UI = {
     const here = cityAt(u.tile);
     if (d.flags.has('settle') && here && here.owner === u.owner && here.size < sizeCap(here)) out.push({ icon: '🏘️', label: 'Rejoindre', fn: () => { here.size++; autoAssign(here); killUnit(u, 'join'); this.toast(`Les colons rejoignent ${here.name} (+1 habitant).`, '🏘️', here.tile); this.selectUnit(this.nextUnit()); this.updateHud(); } });
     if (!d.sea && !u.carriedBy && boardableShip(u, u.tile)) out.push({ icon: '⛵', label: 'Embarquer', fn: () => { const s = boardableShip(u, u.tile); u.carriedBy = s.id; u.sentry = 1; this.toast(`${d.name} embarque à bord : ${UNIT[s.type].name}.`, '⛵'); this.afterAction(u); } });
+    { const t = upgradeTarget(u.owner, u.type), c0 = cityAt(u.tile);
+      if (t && c0 && c0.owner === u.owner && !u.carriedBy && !upgradeResOk(u, t)) { const r = RESOURCES[UNIT[t].res];
+        out.push({ icon: '⬆️', label: 'Améliorer', fn: () => this.toast(`Il faut 1 ${r.icon} ${r.name} libre pour obtenir des ${UNIT[t].name}.`, r.icon) }); } }
+    if (canUpgrade(u)) {
+      const t = upgradeTarget(u.owner, u.type), cost = upgradeCost(u), gold = G.civs[u.owner].gold;
+      out.push({ icon: '⬆️', label: `Améliorer (${cost} 🪙)`, primary: gold >= cost, fn: async () => {
+        if (gold < cost) return this.toast(`Il faut ${cost} 🪙 pour transformer en ${UNIT[t].name} (trésor : ${gold} 🪙).`, '🪙');
+        if (await this.confirm('Améliorer l’unité', `Transformer ${d.name} en ${UNIT[t].name} (⚔${UNIT[t].a} 🛡${UNIT[t].d} 👣${UNIT[t].mv}) pour ${cost} 🪙 ? L’unité garde son grade et termine son tour.`, 'Améliorer')) {
+          upgradeUnit(u); SFX.play('build'); this.updateHud(); this.afterAction(u);
+        }
+      } });
+    }
     if (d.flags.has('work')) out.push({ icon: '🤖', label: 'Auto', fn: async () => { u.order = { type: 'autowork' }; this.busy = true; await executeOrders(u); this.busy = false; this.afterAction(u, true); } });
     if (d.mil && !d.sea) out.push({ icon: '🧱', label: 'Fortifier', fn: () => { u.fort = 1; u.order = null; done(); } });
     out.push({ icon: '💤', label: 'Veille', fn: () => { u.sentry = 1; u.order = null; done(); } });
@@ -217,10 +229,12 @@ const UI = {
     this.updateHud();
     if (!G.units[u.id] || u.mv <= 0 || u.order) setTimeout(() => this.selectUnit(this.nextUnit(false, u.id)), 150);
   },
+  // icône d'unité pour l'interface : dessin pour les unités modernes, emoji sinon
+  uIcon(type) { const url = R.unitArtURL(type); return url ? h('img', { class: 'u-art', src: url, alt: '' }) : UNIT[type].icon; },
   unitMini(u) {
     if (!u) return h('div', { class: 'umini' }, '—');
     const d = UNIT[u.type];
-    return h('div', { class: 'umini' }, h('div', { class: 'u-ico', style: { background: G.civs[u.owner].color } }, d.icon),
+    return h('div', { class: 'umini' }, h('div', { class: 'u-ico', style: { background: G.civs[u.owner].color } }, this.uIcon(u.type)),
       h('b', null, d.name), h('small', null, G.civs[u.owner].name), h('small', null, `⚔${d.a} 🛡${d.d} ❤${u.hp}/${d.hp}${u.vet ? ' ★' : ''}`));
   },
 
@@ -358,7 +372,7 @@ const UI = {
     for (const x of list) {
       const d = UNIT[x.type];
       body.append(h('button', { class: 'row', onclick: () => { x.sentry = 0; x.fort = 0; x.done = false; m.close(); this.selectUnit(x.id, false); } },
-        h('span', { class: 'u-ico sm', style: { background: G.civs[x.owner].color } }, d.icon),
+        h('span', { class: 'u-ico sm', style: { background: G.civs[x.owner].color } }, this.uIcon(x.type)),
         h('span', { class: 'grow' }, h('b', null, d.name + (x.vet ? ' ★' : '')), h('small', null, `⚔${d.a} 🛡${d.d} 👣${Math.ceil(x.mv / 3)}/${maxMoves(x) / 3} ❤${x.hp}/${d.hp}` + (x.fort ? ' · fortifiée' : x.sentry ? ' · en veille' : x.work ? ' · travaux' : x.carriedBy ? ' · à bord' : ''))),
         h('span', { class: 'chev' }, '›')));
     }
@@ -377,6 +391,7 @@ const UI = {
     if (t.river) feats.push('〰️ Rivière');
     if (t.rail) feats.push('🚂 Voie ferrée'); else if (t.road) feats.push('🛤️ Route'); if (t.irr) feats.push('💧 Irrigation'); if (t.mine) feats.push('⛏️ Mine');
     if (t.hut) feats.push('🛖 Ruines inexplorées');
+    { const r = tileResource(tile); if (r) feats.push(`Ressource stratégique : ${RESOURCES[r].icon} ${RESOURCES[r].name}` + (t.mine || cityAt(tile) ? ' (exploitée)' : ' — à exploiter par une mine')); }
     if (feats.length) lines.push(h('p', null, feats.join(' · ')));
     lines.push(h('p', { class: 'dim' }, `Déplacement ${def.mv} · Défense ×${def.def * (t.river ? 1.25 : 1)}` + (ow >= 0 ? ` · Territoire des ${G.civs[ow].name}` : '')));
     const c = cityAt(tile);
@@ -468,7 +483,8 @@ const UI = {
     card.append(b);
     if (buttons && buttons.length) {
       const bar = h('div', { class: 'm-buttons' });
-      for (const bt of buttons) bar.append(h('button', { class: 'btn' + (bt.primary ? ' primary' : '') + (bt.danger ? ' danger' : ''), onclick: () => { SFX.play('click'); const v = bt.action ? bt.action() : bt.value; if (v !== false) close(bt.value ?? bt.label); } }, bt.label));
+      for (const bt of buttons) bar.append(h('button', { class: 'btn' + (bt.primary ? ' primary' : '') + (bt.danger ? ' danger' : ''), onclick: () => { SFX.play('click'); // seule une action qui renvoie false garde la fenêtre ouverte (un bouton de valeur false, comme « Annuler », la ferme)
+        const v = bt.action ? bt.action() : undefined; if (!(bt.action && v === false)) close(bt.value ?? bt.label); } }, bt.label));
       card.append(bar);
     }
     back.append(card);
@@ -639,8 +655,15 @@ const UI = {
     EV.on('newGov', ci => { if (ci === G.human) { this.notify({ icon: '📜', title: 'Nouveau gouvernement', body: h('p', null, `Votre peuple adopte : ${GOVS[G.civs[ci].gov].name}. ${GOVS[G.civs[ci].gov].desc}`) }); this.updateHud(); } else if (G.civs[G.human].contact[ci]) this.toast(`Les ${G.civs[ci].name} adoptent : ${GOVS[G.civs[ci].gov].name}.`, '📜'); });
     EV.on('revolution', ci => { if (ci === G.human) this.toast('Révolution ! Le pays traverse une période d’anarchie.', '✊', null, 5000); });
     EV.on('workDone', (tile, k, owner) => { R.dirty = true; });
+    EV.on('needResource', (c, r) => { const k = c.id + ':' + G.turn; if (this._needRes === k) return; this._needRes = k; this.toast(`${c.name} attend 1 ${RESOURCES[r].icon} ${RESOURCES[r].name} libre pour achever ${prodName(c.prod)}.`, RESOURCES[r].icon, c.tile, 3500); });
+    EV.on('dealEnded', (d, why) => {
+      const H = G.human; if (d.from !== H && d.to !== H) return;
+      const other = G.civs[d.from === H ? d.to : d.from], r = RESOURCES[d.res];
+      const txt = { expired: 'arrive à échéance', war: 'est rompu par la guerre', unpaid: 'est rompu faute de paiement', gone: 'prend fin' }[why] || 'prend fin';
+      this.toast(`L’accord sur ${r.icon} ${r.name} avec les ${other.name} ${txt}.`, '📜');
+    });
     EV.on('orderFailed', (u, why) => { if (u.owner === G.human && why === 'obstacle') this.toast(`${UNIT[u.type].name} s’arrête : obstacle sur le chemin.`, '⛔', u.tile, 2200); });
-    EV.on('upgraded', (u, old) => u.owner === G.human && this.toast(`Atelier de Léonard : ${UNIT[old].name} → ${UNIT[u.type].name}`, '⚙️', u.tile));
+    EV.on('upgraded', (u, old, how) => u.owner === G.human && this.toast(`${how === 'gold' ? 'Unité améliorée' : 'Atelier de Léonard'} : ${UNIT[old].name} → ${UNIT[u.type].name}`, how === 'gold' ? '⬆️' : '⚙️', u.tile));
     EV.on('exploreDone', (u, home) => u.owner === G.human && this.toast(home && u.order ? `${UNIT[u.type].name} : exploration terminée, retour vers ${home.name}.` : `${UNIT[u.type].name} : plus rien à explorer à portée.`, '🧭', u.tile));
   },
 
@@ -700,7 +723,7 @@ const UI = {
     const pt = c.prod && st.shieldSurplus > 0 ? Math.max(1, Math.ceil((cost - c.shields) / st.shieldSurplus)) : '∞';
     const prodBox = h('div', { class: 'prod' },
       h('div', { class: 'prod-head' },
-        h('span', { class: 'p-ico' }, c.prod ? prodIcon(c.prod) : '❔'),
+        h('span', { class: 'p-ico' }, c.prod ? (c.prod.kind === 'unit' ? this.uIcon(c.prod.id) : prodIcon(c.prod)) : '❔'),
         h('div', { class: 'grow' }, h('b', null, c.prod ? prodName(c.prod) : 'Aucune production'), h('small', null, c.prod ? `${c.shields}/${cost} ⚒️ · ${pt} tours · ${fmtSign(st.shieldSurplus)} ⚒️/tour` + (st.unitCost ? ` (entretien ${st.unitCost})` : '') : 'Choisissez quoi construire.'))),
       this.bar(null, c.shields, cost || 1, null, 'prod'),
       h('div', { class: 'row-btns' },
@@ -736,7 +759,7 @@ const UI = {
     const here = unitsAt(c.tile).filter(u => u.owner === c.owner);
     const sup = supportedUnits(c);
     const ul = h('div', { class: 'units-row' });
-    for (const u of here) ul.append(h('button', { class: 'u-ico sm', title: UNIT[u.type].name, style: { background: civ.color }, onclick: () => { this.closeCity(true); u.fort = 0; u.sentry = 0; u.done = false; this.selectUnit(u.id); } }, UNIT[u.type].icon));
+    for (const u of here) ul.append(h('button', { class: 'u-ico sm', title: UNIT[u.type].name, style: { background: civ.color }, onclick: () => { this.closeCity(true); u.fort = 0; u.sentry = 0; u.done = false; this.selectUnit(u.id); } }, this.uIcon(u.type)));
     info.append(h('h3', null, `Unités présentes (${here.length}) · soutenues ${sup.length}`), here.length ? ul : h('p', { class: 'dim' }, 'Aucune garnison : la ville est vulnérable !'));
     body.append(info);
     // dessin de la mini-carte
@@ -830,15 +853,29 @@ const UI = {
     let m;
     const item = (p) => {
       const isU = p.kind === 'unit', d = isU ? UNIT[p.id] : BUILD[p.id];
-      const sub = isU ? `⚔${d.a} 🛡${d.d} 👣${d.mv}${d.hp > 10 ? ' ❤' + d.hp : ''}${d.carry ? ' · transporte ' + d.carry : ''}` : d.desc;
+      const sub = (isU ? `⚔${d.a} 🛡${d.d} 👣${d.mv}${d.hp > 10 ? ' ❤' + d.hp : ''}${d.carry ? ' · transporte ' + d.carry : ''}` : d.desc) + (d.res ? ` · ${RESOURCES[d.res].icon} 1` : '');
       const cur = c.prod && c.prod.kind === p.kind && c.prod.id === p.id;
       return h('button', { class: 'row' + (cur ? ' current' : ''), onclick: () => { changeProduction(c, p); m.close(); SFX.play('click'); if (this.cityOpen) this.renderCity(); this.updateHud(); } },
-        h('span', { class: 'p-ico' }, d.icon),
+        h('span', { class: 'p-ico' }, isU ? this.uIcon(p.id) : d.icon),
         h('span', { class: 'grow' }, h('b', null, d.name), h('small', null, sub)),
         h('span', { class: 'cost' }, h('b', null, turns(p) + ' t'), h('small', null, d.cost + ' ⚒️')));
     };
     const sec = (title, list) => list.length ? [h('h3', null, title), ...list.map(item)] : [];
+    body.append(this.resBar(G.human));
     body.append(...sec('Unités', opts.units), ...sec('Bâtiments', opts.blds), ...sec('Merveilles du monde', opts.wds));
+    // ce qui manque seulement d'une ressource : affiché grisé
+    const blocked = [...UNITS.filter(d => d.res && !canBuildUnit(c.owner, d.id, c) && canBuildUnit(c.owner, d.id, c, true)).map(d => ({ kind: 'unit', id: d.id })),
+      ...BUILDINGS.filter(b => b.res && !canBuildBuilding(c, b.id) && canBuildBuilding(c, b.id, true)).map(b => ({ kind: 'build', id: b.id }))];
+    if (blocked.length) {
+      body.append(h('h3', null, 'Ressource manquante'));
+      for (const p of blocked) {
+        const isU = p.kind === 'unit', d = isU ? UNIT[p.id] : BUILD[p.id], r = RESOURCES[d.res];
+        body.append(h('button', { class: 'row dim-row', onclick: () => this.toast(`${d.name} : il faut 1 ${r.icon} ${r.name} libre. Exploitez-en une (mine) ou achetez-en dans la diplomatie.`, r.icon) },
+          h('span', { class: 'p-ico' }, isU ? this.uIcon(p.id) : d.icon),
+          h('span', { class: 'grow' }, h('b', null, d.name), h('small', null, `Demande 1 ${r.icon} ${r.name}`)),
+          h('span', { class: 'cost' }, h('b', null, r.icon), h('small', null, 'manquant'))));
+      }
+    }
     m = this.modal({ title: `${c.name} — production`, body, wide: true, buttons: [
       { label: 'Voir la ville', action: () => { setTimeout(() => this.openCity(c), 50); } }, { label: 'Fermer', primary: true }] });
     return m;
@@ -928,9 +965,22 @@ const UI = {
   },
 
   // ============================================================== conseillers
+  // ressources stratégiques : libres / disponibles
+  resBar(ci) {
+    const sup = resSupply(ci), used = resUsed(ci);
+    const box = h('div', { class: 'res-bar' });
+    for (const [id, r] of Object.entries(RESOURCES)) {
+      const free = sup[id] - used[id];
+      box.append(h('span', { class: 'res' + (free <= 0 ? ' none' : ''), title: r.name }, r.icon + ' ', h('b', null, String(Math.max(0, free))), h('small', null, ` / ${sup[id]} ${r.name.toLowerCase()}`)));
+    }
+    return box;
+  },
   citiesPanel() {
     const list = civCities(G.human);
     const body = h('div', { class: 'prod-list' });
+    body.append(h('h3', null, 'Ressources stratégiques (libres / total)'), this.resBar(G.human),
+      h('p', { class: 'dim' }, 'Une case de fer, de charbon ou de pétrole sur votre territoire compte quand elle porte une mine (ou une ville). Chaque unité ou bâtiment qui en a besoin en réserve une tant qu’il existe.'));
+    if (list.length) body.append(h('h3', null, 'Villes'));
     if (!list.length) body.append(h('p', { class: 'dim' }, 'Vous n’avez encore aucune ville. Fondez-en une avec vos colons (🏛️).'));
     let m;
     for (const c of list) {
@@ -953,7 +1003,7 @@ const UI = {
       const d = UNIT[u.type], c = nearestOwnCity(G.human, u.tile);
       const where = cityAt(u.tile) ? 'dans ' + cityAt(u.tile).name : c ? `à ${MAP.dist(u.tile, c.tile)} cases de ${c.name}` : 'loin de tout';
       body.append(h('button', { class: 'row' + (this.needsOrders(u) ? ' current' : ''), onclick: () => { m.close(); u.sentry = 0; u.fort = 0; u.done = false; this.selectUnit(u.id, false); R.centerOn(u.tile); } },
-        h('span', { class: 'u-ico sm', style: { background: G.civs[u.owner].color } }, d.icon),
+        h('span', { class: 'u-ico sm', style: { background: G.civs[u.owner].color } }, this.uIcon(u.type)),
         h('span', { class: 'grow' }, h('b', null, d.name + (u.vet ? ' ★' : '')), h('small', null, `${status(u)} · ${where} · ❤${u.hp}/${d.hp}`)),
         h('span', { class: 'chev' }, '›')));
     }
@@ -991,14 +1041,60 @@ const UI = {
           o.attitude[H] = att + 5;
         } }, '📚 Échanger un savoir'));
       }
+      if (rel === 'peace') this.resTradeButtons(o, btns, () => m.close());
       btns.append(h('button', { class: 'btn', disabled: me.gold < 50, onclick: () => { me.gold -= 50; o.gold += 50; o.attitude[H] = att + 12; this.updateHud(); m.close(); this.toast(`${o.leader} apprécie votre cadeau.`, '🎁'); } }, '🎁 Offrir 50 🪙'));
       body.append(h('div', { class: 'diplo-card', style: { '--civ': o.color } },
         h('div', { class: 'd-head' }, h('span', { class: 'flag', style: { background: o.color } }), h('div', { class: 'grow' }, h('b', null, o.name), h('small', null, `${o.leader} · ${GOVS[o.gov].name}`)),
           h('span', { class: 'rel ' + rel }, rel === 'war' ? 'Guerre' : 'Paix')),
         h('p', { class: 'dim' }, `Attitude : ${mood} · ${civCities(o.idx).length} villes · ${o.techs.length} savoirs · armée ${pw > 1.3 ? 'supérieure' : pw < 0.77 ? 'inférieure' : 'comparable'} à la vôtre`),
-        btns));
+        this.dealLines(o.idx), btns));
     }
     m = this.modal({ title: 'Diplomatie', body, wide: true, buttons: [{ label: 'Fermer', primary: true }] });
+  },
+  dealLines(oi) {
+    const H = G.human, ds = resDeals().filter(d => (d.from === H && d.to === oi) || (d.from === oi && d.to === H));
+    if (!ds.length) return null;
+    return h('p', { class: 'deals' }, '📜 ', ...ds.map((d, i) => {
+      const r = RESOURCES[d.res], left = d.until - G.turn;
+      const txt = d.from === H ? `vous cédez ${r.icon}${d.gpt ? ` (+${d.gpt} 🪙/tour)` : ''}` : `vous recevez ${r.icon}${d.gpt ? ` (−${d.gpt} 🪙/tour)` : ''}`;
+      return (i ? ' · ' : '') + txt + ` · ${left} t`;
+    }));
+  },
+  // boutons d'accord de 20 tours : vendre, acheter, troquer une ressource
+  resTradeButtons(o, btns, close) {
+    const H = G.human, me = G.civs[H];
+    const mine = resFree(H), theirs = resFree(o.idx), att = o.attitude[H] || 0;
+    const ok = (bonus = 0) => att > -25 && rand() < 0.55 + att / 150 + bonus;
+    const done = (msg) => { o.attitude[H] = (o.attitude[H] || 0) + 3; close(); this.updateHud(); this.notify({ icon: '📜', title: 'Accord conclu', body: h('p', null, msg + ` (${DEAL_TURNS} tours)`), small: true }); };
+    const refuse = (why) => { o.lastResTalk = G.turn; close(); this.notify({ icon: '😐', title: 'Refus', body: h('p', null, `${o.leader} : « ${why} »`), small: true }); };
+    const tired = () => o.lastResTalk === G.turn;
+    for (const [id, r] of Object.entries(RESOURCES)) {
+      // vendre
+      if (mine[id] > 0 && theirs[id] <= 0 && resWanted(o.idx, id)) {
+        btns.append(h('button', { class: 'btn', onclick: () => {
+          if (tired() || o.gold < r.price * 4 || !ok(0.25)) return refuse('Nous n’en avons pas l’usage pour le moment.');
+          makeDeal(H, o.idx, id, r.price); done(`Vous fournissez ${r.icon} ${r.name} aux ${o.name} contre ${r.price} 🪙 par tour.`);
+        } }, `${r.icon} Vendre (+${r.price} 🪙/t)`));
+      }
+      // acheter
+      const spare = theirs[id] - (resWanted(o.idx, id) ? 1 : 0);
+      if (spare > 0) {
+        const price = r.price + 1;
+        btns.append(h('button', { class: 'btn', disabled: me.gold < price, onclick: () => {
+          if (tired() || !ok()) return refuse('Nous préférons garder nos réserves.');
+          makeDeal(o.idx, H, id, price); done(`Les ${o.name} vous fournissent ${r.icon} ${r.name} contre ${price} 🪙 par tour.`);
+        } }, `${r.icon} Acheter (−${price} 🪙/t)`));
+        // troc contre une de vos ressources libres dont ils manquent
+        for (const [id2, r2] of Object.entries(RESOURCES)) {
+          if (id2 === id || mine[id2] <= 0 || theirs[id2] > 0 || !resWanted(o.idx, id2)) continue;
+          btns.append(h('button', { class: 'btn', onclick: () => {
+            if (tired() || !ok(0.3)) return refuse('Ce troc ne nous intéresse pas.');
+            const a = makeDeal(o.idx, H, id, 0); makeDeal(H, o.idx, id2, 0, a.id);
+            done(`Troc : vous recevez ${r.icon} ${r.name} contre ${r2.icon} ${r2.name}.`);
+          } }, `🔁 ${r2.icon} contre ${r.icon}`));
+        }
+      }
+    }
   },
   scorePanel() {
     const H = G.human;
@@ -1064,13 +1160,16 @@ const UI = {
     const civGrid = h('div', { class: 'civ-grid' });
     for (const c of CIVS) civGrid.append(h('button', { class: 'civ-pick' + (st.civ === c.id ? ' on' : ''), style: { '--civ': c.color }, onclick: e => { st.civ = c.id; civGrid.querySelectorAll('.civ-pick').forEach(x => x.classList.remove('on')); e.currentTarget.classList.add('on'); SFX.unlock(); SFX.play('click'); } },
       h('span', { class: 'flag', style: { background: c.color } }), h('b', null, c.name), h('small', null, c.leader)));
+    civGrid.append(h('button', { class: 'civ-pick random', onclick: e => { st.civ = 'random'; civGrid.querySelectorAll('.civ-pick').forEach(x => x.classList.remove('on')); e.currentTarget.classList.add('on'); SFX.unlock(); SFX.play('click'); } },
+      h('span', { class: 'flag' }, '🎲'), h('b', null, 'Au hasard'), h('small', null, 'Surprise !')));
     pane.append(
       h('div', { class: 'opt' }, h('h4', null, 'Votre peuple'), civGrid),
-      chips('Monde', 'size', [['petite', 'Petit'], ['normale', 'Normal'], ['grande', 'Grand']]),
-      chips('Terres', 'land', [['continents', 'Continents'], ['pangee', 'Pangée'], ['archipel', 'Archipels']]),
-      chips('Rivaux', 'rivals', [[null, 'Auto'], [2, '2'], [3, '3'], [4, '4'], [5, '5'], [6, '6']]),
+      chips('Monde', 'size', [['petite', 'Petit'], ['normale', 'Normal'], ['grande', 'Grand'], ['random', '🎲']]),
+      chips('Terres', 'land', [['continents', 'Continents'], ['pangee', 'Pangée'], ['archipel', 'Archipels'], ['random', '🎲']]),
+      chips('Rivaux', 'rivals', [[null, 'Auto'], [2, '2'], [3, '3'], [4, '4'], [5, '5'], [6, '6'], ['random', '🎲']]),
       chips('Difficulté', 'difficulty', DIFFICULTY.map((d, i) => [i, d.name])),
       h('button', { class: 'btn primary big', onclick: () => { SFX.unlock(); this.startNew(st); } }, 'Fonder une civilisation'),
+      h('button', { class: 'btn big surprise', onclick: () => { SFX.unlock(); this.startNew({ ...st, civ: 'random', size: 'random', land: 'random', rivals: 'random' }); } }, '🎲 Partie surprise (tout au hasard)'),
     );
     ts.append(h('div', { class: 't-inner' },
       h('div', { class: 't-brand' }, h('div', { class: 't-mark' }, '⌖'), h('h1', null, 'Millénaire'), h('p', null, 'Bâtissez un empire qui traverse les âges')),
@@ -1079,7 +1178,14 @@ const UI = {
       h('details', { class: 't-new', open: !meta || force ? true : null }, h('summary', null, 'Nouvelle partie'), pane),
       h('p', { class: 't-foot' }, 'Astuce iPhone : Partager → « Sur l’écran d’accueil » pour jouer en plein écran, même hors ligne.')));
   },
-  startNew(st) {
+  startNew(st0) {
+    // tirages au sort : peuple, taille, terres, nombre de rivaux
+    const pickOne = a => a[Math.floor(Math.random() * a.length)];
+    const st = { ...st0 }, drawn = [];
+    if (st.civ === 'random') { st.civ = pickOne(CIVS).id; drawn.push('peuple'); }
+    if (st.size === 'random') { st.size = pickOne(['petite', 'normale', 'grande']); drawn.push('monde'); }
+    if (st.land === 'random') { st.land = pickOne(['continents', 'pangee', 'archipel']); drawn.push('terres'); }
+    if (st.rivals === 'random') { const [lo, hi] = { petite: [2, 5], normale: [2, 6], grande: [3, 7] }[st.size]; st.rivals = lo + Math.floor(Math.random() * (hi - lo + 1)); drawn.push('rivaux'); }
     $('title').classList.remove('show');
     $('loading').classList.add('show');
     setTimeout(() => {
@@ -1092,6 +1198,7 @@ const UI = {
       this.queue = [];
       this.notify({ icon: '🏕️', title: `${yearLabel(1)}`, body: h('div', null,
         h('p', null, `Le peuple des ${G.civs[G.human].name} attend vos ordres, ${G.civs[G.human].leader}.`),
+        drawn.length ? h('p', null, `🎲 Tirage : monde ${{ petite: 'petit', normale: 'normal', grande: 'grand' }[st.size]} · ${{ continents: 'continents', pangee: 'pangée', archipel: 'archipels' }[st.land]} · ${G.civs.filter(c => !c.barbarian).length - 1} rivaux.`) : null,
         h('p', { class: 'dim' }, 'Vos colons (🏕️) peuvent fonder une ville dès maintenant. Explorez avec vos guerriers et faites travailler vos ouvriers.')),
         buttons: [{ label: 'Commencer', primary: true }] });
       this.startPlayerTurn();

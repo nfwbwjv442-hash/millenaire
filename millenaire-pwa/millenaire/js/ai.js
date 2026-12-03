@@ -150,6 +150,7 @@ function workValue(ci, tile, kind) {
   if (kind === 'irr') v = (t.t === 'grass' || t.t === 'plains') ? 10 : t.t === 'hills' ? 6 : t.t === 'desert' ? (t.river ? 6 : 3) : 3;
   if (kind === 'mine') v = t.t === 'hills' ? (t.irr ? 2 : 8) : t.t === 'mount' ? 3 : t.t === 'desert' ? 2 : 0;
   if (kind === 'road') v = TERRAIN[t.t].road && worked ? 5 : Object.values(G.cities).some(c => c.owner === ci && MAP.dist(c.tile, tile) === 1) ? 2 : 0;
+  if (kind === 'mine' && tileResource(tile) && G._owner[tile] === ci) v += 12; // ressource stratégique
   if (kind === 'rail') v = worked ? 6 : Object.values(G.cities).some(c => c.owner === ci && MAP.dist(c.tile, tile) <= 2) ? 2 : 0;
   if (kind === 'clear') v = t.t === 'swamp' ? 3 : t.t === 'jungle' ? 3 : 0;
   if (GOVS[G.civs[ci].gov].penalty && kind === 'irr' && t.t === 'grass' && t.sp < 0) v -= 3;
@@ -391,6 +392,11 @@ function aiRates(ci) {
     const opts = cities.filter(c => c.prod && c.shields > 0).map(c => ({ c, cost: buyCost(c) })).filter(o => o.cost > 0 && o.cost < civ.gold - reserve)
       .sort((a, b) => a.cost - b.cost);
     for (const o of opts.slice(0, 2)) { if (o.cost < civ.gold - reserve) { civ.gold -= o.cost; o.c.shields = prodCost(o.c.prod); } }
+  }
+  // amélioration des unités obsolètes stationnées en ville
+  for (const u of civUnits(ci)) {
+    if (!canUpgrade(u)) continue;
+    const cost = upgradeCost(u); if (civ.gold - cost >= reserve) upgradeUnit(u);
   }
   // achat de défense en cas de menace
   for (const c of cities) {
