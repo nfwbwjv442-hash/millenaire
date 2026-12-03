@@ -30,7 +30,10 @@ button:focus-visible, input:focus-visible, summary:focus-visible { outline: 2px 
 .hidden { display: none !important; }
 .dim { color: var(--muted); }
 .neg { color: var(--bad) !important; }
-#app { position: fixed; inset: 0; }
+#app { position: fixed; inset: 0; overflow: hidden; }
+/* PWA iOS : la hauteur de la fenêtre peut perdre celle de la barre d'état après une feuille défilante ;
+   en mode application, 100vh vaut toujours la hauteur de l'écran (pas de barre d'outils Safari). */
+@media (display-mode: standalone) { #app { bottom: auto; height: 100vh; } }
 #map { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; display: block; }
 
 /* ---------------------------------------------------------------- HUD haut */
@@ -140,16 +143,17 @@ button:focus-visible, input:focus-visible, summary:focus-visible { outline: 2px 
 @keyframes rot { to { transform: rotate(360deg); } }
 
 /* ---------------------------------------------------------------- modales */
-#modals { position: absolute; inset: 0; z-index: 50; pointer-events: none; }
+#modals { position: absolute; inset: 0; z-index: 50; pointer-events: none; overflow: hidden; }
 .modal-back {
-  position: absolute; inset: 0; pointer-events: auto; display: grid; place-items: center;
+  position: absolute; inset: 0; pointer-events: auto; display: grid; place-items: center; grid-template-columns: minmax(0, 1fr);
+  touch-action: pan-x pan-y; overscroll-behavior: contain;
   padding: calc(var(--sat) + 12px) calc(var(--sar) + 12px) calc(var(--sab) + 12px) calc(var(--sal) + 12px);
   background: rgba(3,5,8,.55); -webkit-backdrop-filter: blur(3px); backdrop-filter: blur(3px); animation: fin .18s ease-out;
 }
 .modal-back.out { opacity: 0; transition: .18s; }
 @keyframes fin { from { opacity: 0; } }
 .modal {
-  width: min(440px, 100%); max-height: 100%; display: flex; flex-direction: column; border-radius: 18px; overflow: hidden;
+  width: min(440px, 100%); min-width: 0; max-height: 100%; display: flex; flex-direction: column; border-radius: 18px; overflow: hidden;
   background: linear-gradient(180deg, #1c2230 0%, #131720 100%); border: 1px solid var(--line);
   box-shadow: 0 24px 60px rgba(0,0,0,.6), inset 0 1px 0 rgba(255,255,255,.06); animation: pop .22s cubic-bezier(.2,.9,.3,1.2);
 }
@@ -159,7 +163,7 @@ button:focus-visible, input:focus-visible, summary:focus-visible { outline: 2px 
 .modal h2 { margin: 0; padding: 16px 18px 6px; font: 600 21px/1.2 var(--display); color: var(--brass-hi); text-wrap: balance; }
 .m-icon { font-size: 44px; text-align: center; padding-top: 16px; line-height: 1; }
 .m-icon + h2 { text-align: center; padding-top: 6px; }
-.m-body { padding: 6px 18px 12px; overflow-y: auto; -webkit-overflow-scrolling: touch; min-height: 0; -webkit-user-select: text; user-select: text; }
+.m-body { padding: 6px 18px 12px; overflow-y: auto; overscroll-behavior: contain; touch-action: pan-x pan-y; -webkit-overflow-scrolling: touch; min-height: 0; -webkit-user-select: text; user-select: text; }
 .m-body p { margin: 6px 0; }
 .m-body h3 { margin: 14px 0 6px; font: 600 13px var(--ui); color: var(--muted); text-transform: uppercase; letter-spacing: .08em; }
 .m-buttons { display: flex; gap: 8px; padding: 10px 14px 14px; border-top: 1px solid rgba(255,255,255,.06); flex-wrap: wrap; }
@@ -238,7 +242,7 @@ button:focus-visible, input:focus-visible, summary:focus-visible { outline: 2px 
 
 /* arbre */
 .tree-modal { width: min(1100px, 100%) !important; }
-.tree { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(170px, 1fr); gap: 10px; overflow-x: auto; padding-bottom: 6px; }
+.tree { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(170px, 1fr); gap: 10px; overflow-x: auto; overflow-y: hidden; overscroll-behavior: contain; touch-action: pan-x pan-y; max-width: 100%; padding-bottom: 6px; }
 .era h3 { position: sticky; top: 0; }
 .era { display: flex; flex-direction: column; gap: 6px; }
 .tnode { padding: 7px 9px; border-radius: 10px; background: rgba(255,255,255,.03); border: 1px solid rgba(255,255,255,.07); display: flex; flex-direction: column; opacity: .55; }

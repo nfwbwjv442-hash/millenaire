@@ -13,6 +13,8 @@ class MinHeap {
 
 // Retourne la liste des cases (sans la case de départ) ou null.
 // opts.attack : la case d'arrivée peut contenir un ennemi ; opts.known : se limiter aux cases connues
+// opts.unknown : (joueur) traverser les cases inconnues, supposées praticables ;
+// opts.closest : si le but est inaccessible, chemin vers la case atteignable la plus proche du but
 function findPath(u, goal, opts = {}) {
   if (u.tile === goal) return [];
   const def = UNIT[u.type], ci = u.owner, civ = G.civs[ci];
@@ -23,15 +25,25 @@ function findPath(u, goal, opts = {}) {
   const came = new Int32Array(N).fill(-1);
   const heap = new MinHeap();
   gScore[u.tile] = 0; heap.push(MAP.dist(u.tile, goal) * 2, u.tile);
-  let expanded = 0;
+  let expanded = 0, bestNode = u.tile, bestD = MAP.dist(u.tile, goal), bestG = 0;
   const mvMax = Math.max(1, def.mv * 3);
   while (heap.size) {
     const [, cur] = heap.pop();
     if (cur === goal) break;
-    if (++expanded > maxNodes) return null;
+    if (++expanded > maxNodes) break;
+    const dc = MAP.dist(cur, goal);
+    if (dc < bestD || (dc === bestD && gScore[cur] < bestG)) { bestD = dc; bestNode = cur; bestG = gScore[cur]; }
     for (let d = 0; d < 8; d++) {
       const n = MAP.nb[cur * 8 + d]; if (n < 0) continue;
-      if (!civ.human || opts.known !== false) { if (!known[n] && n !== goal) { if (civ.human) continue; } }
+      if (civ.human && !known[n]) {
+        if (opts.unknown) {
+          // case inconnue : on la suppose praticable (l'unité s'arrêtera devant l'obstacle une fois découvert)
+          const g = gScore[cur] + 3;
+          if (g < gScore[n]) { gScore[n] = g; came[n] = cur; heap.push(g + MAP.dist(n, goal) * 1.5, n); }
+          continue;
+        }
+        if (n !== goal) continue;
+      }
       const t = G.tiles[n];
       const city = cityAt(n);
       // terrain compatible
@@ -53,8 +65,12 @@ function findPath(u, goal, opts = {}) {
       if (g < gScore[n]) { gScore[n] = g; came[n] = cur; heap.push(g + MAP.dist(n, goal) * 1.5, n); }
     }
   }
-  if (came[goal] < 0) return null;
-  const path = []; let k = goal;
+  let end = goal;
+  if (came[goal] < 0) {
+    if (!opts.closest || bestNode === u.tile) return null;
+    end = bestNode;
+  }
+  const path = []; let k = end;
   while (k !== u.tile) { path.push(k); k = came[k]; if (path.length > 500) return null; }
   return path.reverse();
 }
@@ -134,6 +150,7 @@ function workValue(ci, tile, kind) {
   if (kind === 'irr') v = (t.t === 'grass' || t.t === 'plains') ? 10 : t.t === 'hills' ? 6 : t.t === 'desert' ? (t.river ? 6 : 3) : 3;
   if (kind === 'mine') v = t.t === 'hills' ? (t.irr ? 2 : 8) : t.t === 'mount' ? 3 : t.t === 'desert' ? 2 : 0;
   if (kind === 'road') v = TERRAIN[t.t].road && worked ? 5 : Object.values(G.cities).some(c => c.owner === ci && MAP.dist(c.tile, tile) === 1) ? 2 : 0;
+  if (kind === 'rail') v = worked ? 6 : Object.values(G.cities).some(c => c.owner === ci && MAP.dist(c.tile, tile) <= 2) ? 2 : 0;
   if (kind === 'clear') v = t.t === 'swamp' ? 3 : t.t === 'jungle' ? 3 : 0;
   if (GOVS[G.civs[ci].gov].penalty && kind === 'irr' && t.t === 'grass' && t.sp < 0) v -= 3;
   if (worked) v *= 2;
@@ -174,10 +191,25 @@ async function executeOrders(u) {
   const o = u.order;
   if (o.type === 'goto') {
     if (u.tile === o.target) { u.order = null; return; }
-    const p = findPath(u, o.target, { attack: false });
-    if (!p) { u.order = null; EV.emit('orderFailed', u); return; }
-    const r = await followPath(u, p);
-    if (u.tile === o.target || r === 'blocked') { u.order = null; }
+    const human = G.civs[u.owner].human;
+    if (!human) {
+      const p = findPath(u, o.target, { attack: false });
+      if (!p) { u.order = null; EV.emit('orderFailed', u); return; }
+      const r = await followPath(u, p);
+      if (u.tile === o.target || r === 'blocked') { u.order = null; }
+      return;
+    }
+    // joueur : on avance case par case en recalculant le chemin à mesure que la carte se découvre,
+    // et on ne s'arrête que devant un obstacle (mer, frontière, ennemi…)
+    let guard = 0;
+    while (G.units[u.id] && u.mv > 0 && u.tile !== o.target && guard++ < 200) {
+      const p = findPath(u, o.target, { attack: false, unknown: true, closest: true, maxNodes: 6000 });
+      if (!p || !p.length) { u.order = null; EV.emit('orderFailed', u, 'obstacle'); return; }
+      const r = await followPath(u, p.slice(0, 1));
+      if (r === 'blocked' || r === 'peace' || r === 'dead') { if (G.units[u.id]) { u.order = null; EV.emit('orderFailed', u, 'obstacle'); } return; }
+      if (r === 'nomoves') break;
+    }
+    if (G.units[u.id] && u.tile === o.target) u.order = null;
   } else if (o.type === 'explore') {
     const ok = await autoExplore(u);
     if (!ok) {

@@ -99,11 +99,11 @@ const UI = {
     const mvTxt = `${Math.floor(u.mv / 3)}${u.mv % 3 ? ' ' + (u.mv % 3) + '/3' : ''}/${maxMoves(u) / 3}`;
     const home = G.cities[u.home];
     panel.append(h('div', { class: 'unit-card' },
-      h('div', { class: 'u-ico', style: { background: G.civs[u.owner].color } }, d.icon),
+      h('button', { class: 'u-ico', 'aria-label': 'Centrer la carte sur cette unité', style: { background: G.civs[u.owner].color }, onclick: () => { SFX.play('click'); R.centerOn(u.tile); R.dirty = true; R.miniDirty = true; } }, d.icon),
       h('div', { class: 'u-info' },
         h('b', null, d.name, u.vet ? h('span', { class: 'vet' }, ' ★ vétéran') : ''),
         h('small', null, `⚔ ${d.a}  🛡 ${d.d}  👣 ${mvTxt}  ❤ ${u.hp}/${d.hp}`),
-        h('small', { class: 'dim' }, TERRAIN[t.t].name + (t.river ? ', rivière' : '') + (t.road ? ', route' : '') + (home ? ' · ' + home.name : '') + (u.work ? ` · travaux ${u.work.prog}/${workTime(u.work.kind, t.t, t, u.owner)}` : ''))),
+        h('small', { class: 'dim' }, TERRAIN[t.t].name + (t.river ? ', rivière' : '') + (t.rail ? ', voie ferrée' : t.road ? ', route' : '') + (home ? ' · ' + home.name : '') + (u.work ? ` · travaux ${u.work.prog}/${workTime(u.work.kind, t.t, t, u.owner)}` : ''))),
     ));
     const acts = h('div', { class: 'actions' });
     for (const a of this.unitActions(u)) {
@@ -117,7 +117,7 @@ const UI = {
     const done = () => { u.done = true; this.afterAction(u); };
     if (canFoundCity(u)) out.push({ icon: '🏛️', label: 'Fonder', primary: true, fn: () => this.foundCityUI(u) });
     for (const k of workOptions(u)) {
-      const lab = { road: ['🛤️', 'Route'], irr: ['💧', 'Irriguer'], mine: ['⛏️', 'Mine'], clear: ['🪓', TERRAIN[G.tiles[u.tile].t].name === 'Forêt' ? 'Défricher' : 'Assécher'] }[k];
+      const lab = { road: ['🛤️', 'Route'], rail: ['🚂', 'Voie ferrée'], irr: ['💧', 'Irriguer'], mine: ['⛏️', 'Mine'], clear: ['🪓', TERRAIN[G.tiles[u.tile].t].name === 'Forêt' ? 'Défricher' : 'Assécher'] }[k];
       out.push({ icon: lab[0], label: `${lab[1]} (${workTime(k, G.tiles[u.tile].t, G.tiles[u.tile], u.owner)})`, fn: () => { startWork(u, k); this.afterAction(u); } });
     }
     const here = cityAt(u.tile);
@@ -337,10 +337,10 @@ const UI = {
       if (mine.length === 1) { this.selectUnit(mine[0].id, false); return; }
       return this.stackChooser(tile);
     }
-    if (!civ.known[tile]) return;
+    if (!civ.known[tile] && !(u && u.owner === G.human)) return;
     if (u && u.owner === G.human && u.tile !== tile) {
-      const en = enemyAt(G.human, tile);
-      const p = findPath(u, tile, { attack: !!en });
+      const en = civ.known[tile] ? enemyAt(G.human, tile) : null;
+      const p = findPath(u, tile, { attack: !!en, unknown: true, closest: true, maxNodes: 6000 });
       if (!p) { SFX.play('error'); this.explainNoPath(u, tile); R.path = null; this.pendingTarget = -1; return; }
       R.path = p; this.pendingTarget = tile; R.dirty = true;
       this.toast('Touchez à nouveau la destination pour confirmer.', '👣', null, 1600);
@@ -375,7 +375,7 @@ const UI = {
     const feats = [];
     if (t.sp >= 0) feats.push(def.sp[t.sp].icon + ' ' + def.sp[t.sp].name);
     if (t.river) feats.push('〰️ Rivière');
-    if (t.road) feats.push('🛤️ Route'); if (t.irr) feats.push('💧 Irrigation'); if (t.mine) feats.push('⛏️ Mine');
+    if (t.rail) feats.push('🚂 Voie ferrée'); else if (t.road) feats.push('🛤️ Route'); if (t.irr) feats.push('💧 Irrigation'); if (t.mine) feats.push('⛏️ Mine');
     if (t.hut) feats.push('🛖 Ruines inexplorées');
     if (feats.length) lines.push(h('p', null, feats.join(' · ')));
     lines.push(h('p', { class: 'dim' }, `Déplacement ${def.mv} · Défense ×${def.def * (t.river ? 1.25 : 1)}` + (ow >= 0 ? ` · Territoire des ${G.civs[ow].name}` : '')));
@@ -386,7 +386,7 @@ const UI = {
     const buttons = [];
     if (u && u.owner === G.human && u.tile !== tile && !this.busy) {
       buttons.push({ label: MAP.dist(u.tile, tile) === 1 ? 'Déplacer ici' : 'Aller ici', action: () => {
-        setTimeout(() => { if (!G.units[u.id]) return; if (MAP.dist(u.tile, tile) === 1) this.tryMove(u, tile); else if (findPath(u, tile)) this.setGoto(u, tile); else { SFX.play('error'); this.explainNoPath(u, tile); } }, 200);
+        setTimeout(() => { if (!G.units[u.id]) return; if (MAP.dist(u.tile, tile) === 1) this.tryMove(u, tile); else if (findPath(u, tile, { unknown: true, closest: true, maxNodes: 6000 })) this.setGoto(u, tile); else { SFX.play('error'); this.explainNoPath(u, tile); } }, 200);
       } });
     }
     buttons.push({ label: 'OK', primary: true });
@@ -460,7 +460,7 @@ const UI = {
     const root = $('modals');
     const back = h('div', { class: 'modal-back' });
     let resolve; const p = new Promise(r => resolve = r);
-    const close = (v) => { back.classList.add('out'); setTimeout(() => back.remove(), 180); this.showingModal = root.children.length > 1; resolve(v); setTimeout(() => this.pump(), 200); };
+    const close = (v) => { back.classList.add('out'); setTimeout(() => { back.remove(); if (!root.children.length) this.fixViewport(); }, 180); this.showingModal = root.children.length > 1; resolve(v); setTimeout(() => this.pump(), 200); };
     const card = h('div', { class: 'modal' + (wide ? ' wide' : '') + (small ? ' small' : '') + (cls ? ' ' + cls : '') });
     if (icon) card.append(h('div', { class: 'm-icon' }, icon));
     if (title) card.append(h('h2', null, title));
@@ -477,6 +477,14 @@ const UI = {
     this.showingModal = true;
     p.close = close;
     return Object.assign(p, { close, el: card });
+  },
+  // iOS peut faire défiler ou zoomer la page entière derrière une feuille qui défile (arbre des connaissances) :
+  // on remet la page en place et on recalcule la carte quand la dernière feuille se ferme.
+  fixViewport() {
+    if (window.scrollX || window.scrollY) window.scrollTo(0, 0);
+    document.documentElement.scrollLeft = document.documentElement.scrollTop = 0;
+    document.body.scrollLeft = document.body.scrollTop = 0;
+    R.resize();
   },
   closeTop() { const root = $('modals'); const last = root.lastElementChild; if (last) last.querySelector('.m-buttons .btn:last-child')?.click(); else if (this.cityOpen) this.closeCity(); },
   confirm(title, body, okLabel = 'Confirmer') {
@@ -631,6 +639,7 @@ const UI = {
     EV.on('newGov', ci => { if (ci === G.human) { this.notify({ icon: '📜', title: 'Nouveau gouvernement', body: h('p', null, `Votre peuple adopte : ${GOVS[G.civs[ci].gov].name}. ${GOVS[G.civs[ci].gov].desc}`) }); this.updateHud(); } else if (G.civs[G.human].contact[ci]) this.toast(`Les ${G.civs[ci].name} adoptent : ${GOVS[G.civs[ci].gov].name}.`, '📜'); });
     EV.on('revolution', ci => { if (ci === G.human) this.toast('Révolution ! Le pays traverse une période d’anarchie.', '✊', null, 5000); });
     EV.on('workDone', (tile, k, owner) => { R.dirty = true; });
+    EV.on('orderFailed', (u, why) => { if (u.owner === G.human && why === 'obstacle') this.toast(`${UNIT[u.type].name} s’arrête : obstacle sur le chemin.`, '⛔', u.tile, 2200); });
     EV.on('upgraded', (u, old) => u.owner === G.human && this.toast(`Atelier de Léonard : ${UNIT[old].name} → ${UNIT[u.type].name}`, '⚙️', u.tile));
     EV.on('exploreDone', (u, home) => u.owner === G.human && this.toast(home && u.order ? `${UNIT[u.type].name} : exploration terminée, retour vers ${home.name}.` : `${UNIT[u.type].name} : plus rien à explorer à portée.`, '🧭', u.tile));
   },

@@ -29,7 +29,13 @@ const R = {
     this.canvas = canvas; this.ctx = canvas.getContext('2d');
     this.mini = mini; this.miniCtx = mini.getContext('2d');
     this.resize();
-    window.addEventListener('resize', () => this.resize());
+    // iOS (PWA) ne déclenche pas toujours 'resize' quand la zone d'affichage change
+    // (fermeture d'une feuille qui défile, zoom involontaire…) : on surveille aussi le canvas lui-même.
+    const onResize = () => this.resize();
+    window.addEventListener('resize', onResize);
+    window.addEventListener('orientationchange', () => setTimeout(onResize, 300));
+    if (window.visualViewport) window.visualViewport.addEventListener('resize', onResize);
+    if (window.ResizeObserver) new ResizeObserver(onResize).observe(canvas);
     this.buildSprites();
     const loop = () => { this.frame(); requestAnimationFrame(loop); };
     requestAnimationFrame(loop);
@@ -38,6 +44,7 @@ const R = {
   resize() {
     this.dpr = Math.min(window.devicePixelRatio || 1, 2.5);
     const r = this.canvas.getBoundingClientRect();
+    if (!r.width || !r.height) return; // canvas masqué : on garde la taille précédente
     this.vw = r.width; this.vh = r.height;
     this.canvas.width = Math.round(r.width * this.dpr); this.canvas.height = Math.round(r.height * this.dpr);
     this.dirty = true;
@@ -369,6 +376,21 @@ const R = {
         }
         if (!any && !cityAt(i)) { x.fillStyle = '#7d5a34'; x.beginPath(); x.arc(sx, sy, 2.2 * z, 0, 7); x.fill(); }
       }
+      if (t.rail) {
+        const hasF = (n) => n >= 0 && known[n] && (G.tiles[n].rail || cityAt(n));
+        let anyR = false;
+        for (let d = 0; d < 8; d++) {
+          const n = MAP.neighbor(i, d); if (!hasF(n)) continue;
+          anyR = true;
+          if (d % 2 === 0 && hasF(MAP.neighbor(i, (d + 7) % 8)) && hasF(MAP.neighbor(i, (d + 1) % 8))) continue;
+          const [ox, oy] = this.dirOffset(i, n);
+          x.strokeStyle = 'rgba(40,36,34,.95)'; x.lineWidth = 2.6 * z; x.setLineDash([1.2 * z, 2.2 * z]);
+          x.beginPath(); x.moveTo(sx, sy); x.lineTo(sx + ox * z, sy + oy * z); x.stroke();
+          x.setLineDash([]); x.strokeStyle = 'rgba(170,175,185,.95)'; x.lineWidth = 0.9 * z;
+          x.beginPath(); x.moveTo(sx, sy); x.lineTo(sx + ox * z, sy + oy * z); x.stroke();
+        }
+        if (!anyR && !cityAt(i)) { x.fillStyle = '#2a2624'; x.fillRect(sx - 3 * z, sy - 1.5 * z, 6 * z, 3 * z); }
+      }
       if (t.sp >= 0) {
         const sp = TERRAIN[t.t].sp[t.sp];
         const e = this.emojiSprite(sp.icon, 40), s = 15 * z;
@@ -529,11 +551,22 @@ const R = {
     x.font = `600 ${fs}px "Iowan Old Style","Palatino",Georgia,serif`;
     x.textAlign = 'left'; x.fillStyle = '#f3ead6';
     x.fillText(c.name, lx + bw + pad, ly + fs * 0.8);
-    if (c.owner === G.human && c.prod) {
-      const e = this.emojiSprite(prodIcon(c.prod), 40), s = fs * 1.25;
-      x.globalAlpha = 0.95; x.drawImage(e, lx + total + 2 * z, ly + fs * 0.12, s, s); x.globalAlpha = 1;
-    } else if (c.owner === G.human && !c.prod) {
-      x.fillStyle = '#ffd34d'; x.font = `700 ${fs}px -apple-system,system-ui,sans-serif`; x.fillText('?', lx + total + 3 * z, ly + fs * 0.8);
+    if (c.owner === G.human) {
+      // production en cours, sous le nom : icône, nom et nombre de tours
+      const fs2 = fs * 0.82, py = ly + fs * 1.5 + 2 * z;
+      let txt, icon = null;
+      if (c.prod) {
+        const st = cityStats(c), left = prodCost(c.prod) - c.shields;
+        const pt = st.shieldSurplus > 0 ? Math.max(1, Math.ceil(left / st.shieldSurplus)) : '∞';
+        txt = `${prodName(c.prod)} · ${pt} t`; icon = prodIcon(c.prod);
+      } else txt = '❔ À choisir';
+      x.font = `600 ${fs2}px -apple-system,system-ui,sans-serif`;
+      const tw = x.measureText(txt).width, isz = icon ? fs2 * 1.2 : 0, w2 = tw + isz + (icon ? 3 * z : 0) + pad * 2;
+      const px = sx - w2 / 2;
+      x.fillStyle = 'rgba(12,14,20,.72)'; this.rrect(x, px, py, w2, fs2 * 1.45, 3 * z); x.fill();
+      if (icon) x.drawImage(this.emojiSprite(icon, 40), px + pad, py + fs2 * 0.12, isz, isz);
+      x.fillStyle = c.prod ? '#e9dfc4' : '#ffd34d'; x.textAlign = 'left';
+      x.fillText(txt, px + pad + isz + (icon ? 3 * z : 0), py + fs2 * 0.76);
     }
     x.textBaseline = 'alphabetic';
   },
@@ -576,7 +609,7 @@ const R = {
     if (u.vet) { x.fillStyle = '#ffd34d'; x.font = `700 ${9 * z}px -apple-system,system-ui,sans-serif`; x.textAlign = 'center'; x.fillText('★', bx + s + 1 * z, top + s * 0.95); }
     // statut
     let st = '';
-    if (u.fort) st = 'F'; else if (u.sentry) st = 'S'; else if (u.work) st = { road: 'R', irr: 'I', mine: 'M', clear: 'D' }[u.work.kind]; else if (u.order && u.order.type === 'goto') st = '→'; else if (u.order && u.order.type === 'explore') st = 'X'; else if (u.order && u.order.type === 'autowork') st = 'A';
+    if (u.fort) st = 'F'; else if (u.sentry) st = 'S'; else if (u.work) st = { road: 'R', rail: 'V', irr: 'I', mine: 'M', clear: 'D' }[u.work.kind]; else if (u.order && u.order.type === 'goto') st = '→'; else if (u.order && u.order.type === 'explore') st = 'X'; else if (u.order && u.order.type === 'autowork') st = 'A';
     if (st) {
       x.fillStyle = 'rgba(10,12,18,.85)'; this.rrect(x, sx - 6 * z, top + s * 0.98, 12 * z, 9 * z, 2 * z); x.fill();
       x.fillStyle = '#ffe9a8'; x.font = `700 ${7.5 * z}px -apple-system,system-ui,sans-serif`; x.textAlign = 'center'; x.textBaseline = 'middle';

@@ -31,6 +31,7 @@ const TERRAIN = {
 // Coûts des aménagements (tours de travail d'un colon)
 const WORK_TIME = {
   road:  { grass: 2, plains: 2, desert: 2, tundra: 2, glacier: 4, forest: 4, jungle: 4, swamp: 4, hills: 4, mount: 6 },
+  rail:  { grass: 3, plains: 3, desert: 3, tundra: 3, glacier: 6, forest: 6, jungle: 6, swamp: 6, hills: 6, mount: 9 }, // sur une route, avec Chemin de fer
   irr:   { grass: 5, plains: 5, desert: 5, tundra: 5, hills: 10 },
   mine:  { desert: 5, glacier: 15, hills: 10, mount: 10 },
   clear: { forest: 5, jungle: 10, swamp: 15 }, // transforme en prairie/plaine
@@ -247,9 +248,9 @@ const CIVS = [
 const BARBARIAN = { id: 'barb', name: 'Barbares', adj: 'barbare', leader: 'Chef de guerre', color: '#3a2a22', color2: '#c9a68a', cities: [] };
 
 const DIFFICULTY = [
-  { name: 'Chef',        content: 6, aiBonus: 0.75, aiScience: 1.25 },
-  { name: 'Seigneur',    content: 5, aiBonus: 0.9,  aiScience: 1.1  },
+  { name: 'Chef',        content: 6, aiBonus: 0.75, aiScience: 0.8 },
+  { name: 'Seigneur',    content: 5, aiBonus: 0.9,  aiScience: 0.9  },
   { name: 'Prince',      content: 4, aiBonus: 1.0,  aiScience: 1.0  },
-  { name: 'Roi',         content: 4, aiBonus: 1.15, aiScience: 0.9  },
-  { name: 'Empereur',    content: 3, aiBonus: 1.35, aiScience: 0.8  },
+  { name: 'Roi',         content: 4, aiBonus: 1.15, aiScience: 1.1  },
+  { name: 'Empereur',    content: 3, aiBonus: 1.35, aiScience: 1.25  },
 ];

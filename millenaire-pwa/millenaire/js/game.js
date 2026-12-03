@@ -103,7 +103,7 @@ function serialize() {
   delete o._ugrid; delete o._cgrid; delete o._owner; delete o._vis; delete o._visDirty;
   o.civs = G.civs.map(c => ({ ...c, known: b64enc(c.known) }));
   const keys = Object.keys(TERRAIN);
-  o.tiles = G.tiles.map(t => [keys.indexOf(t.t), t.sp, t.river, t.riverTo, t.road, t.irr, t.mine, t.hut]);
+  o.tiles = G.tiles.map(t => [keys.indexOf(t.t), t.sp, t.river, t.riverTo, t.road, t.irr, t.mine, t.hut, t.rail || 0]);
   o.tilesPacked = 1;
   return JSON.stringify(o);
 }
@@ -111,7 +111,7 @@ function deserialize(s) {
   const o = JSON.parse(s);
   if (o.tilesPacked) {
     const keys = Object.keys(TERRAIN);
-    o.tiles = o.tiles.map(a => ({ t: keys[a[0]], sp: a[1], river: a[2], riverTo: a[3], road: a[4], irr: a[5], mine: a[6], hut: a[7] }));
+    o.tiles = o.tiles.map(a => ({ t: keys[a[0]], sp: a[1], river: a[2], riverTo: a[3], road: a[4], irr: a[5], mine: a[6], hut: a[7], rail: a[8] || 0 }));
     delete o.tilesPacked;
   }
   G = o;
@@ -241,10 +241,13 @@ function canBuildUnit(ci, type, city) {
 }
 function isCoastal(tile) { return MAP.neighbors(tile).some(j => G.tiles[j].t === 'ocean'); }
 
+const RAIL_MAX_STEPS = 40;
 function moveCost(u, from, to) {
   const def = UNIT[u.type], tt = G.tiles[to], tf = G.tiles[from];
   if (def.sea) return 3;
   if (def.flags.has('allterrain')) return 1;
+  // voie ferrée : déplacement gratuit (plafonné pour éviter les allers-retours infinis)
+  if (tf.rail && tt.rail) return (u.railSteps || 0) < RAIL_MAX_STEPS ? 0 : 1;
   if (tf.road && tt.road) return 1;
   if (tf.river && tt.river && (tf.riverTo === to || tt.riverTo === from)) return 1;
   if (cityAt(to) && tf.road) return 1;
@@ -331,6 +334,7 @@ function stepUnit(u, to, opts = {}) {
     u.carriedBy = s.id; u.sentry = 1;
   }
   u.mv = Math.max(0, u.mv - cost);
+  if (cost === 0) u.railSteps = (u.railSteps || 0) + 1;
   // Unité à mouvement fractionnaire : si coût > reste, on autorise (règle simple)
   doMove(u, to);
   u.fort = 0;
@@ -583,6 +587,7 @@ function tileYield(tile, c, ci) {
     if (def.irr) f += def.irr;
   }
   if (t.mine && def.mine) s += def.mine;
+  if (t.rail && s > 0) s += Math.ceil(s / 2); // voie ferrée : +50 % de production
   if (isCenter && s === 0) s = 1;
   if (c) {
     if (t.t === 'ocean' && cityHas(c, 'harbour')) f += 1;
@@ -884,6 +889,7 @@ function workOptions(u) {
   const t = G.tiles[u.tile], civ = G.civs[u.owner], out = [];
   if (t.t === 'ocean') return out;
   if (!t.road && WORK_TIME.road[t.t]) out.push('road');
+  if (t.road && !t.rail && WORK_TIME.rail[t.t] && civ.techs.includes('railroad') && !cityAt(u.tile)) out.push('rail');
   if (!t.irr && WORK_TIME.irr[t.t] && !cityAt(u.tile) && hasWaterAccess(u.tile)) out.push('irr');
   if (!t.mine && WORK_TIME.mine[t.t] && !cityAt(u.tile)) out.push('mine');
   if (WORK_TIME.clear[t.t] && !cityAt(u.tile)) out.push('clear');
@@ -913,6 +919,7 @@ function progressWork(u) {
   if (total >= need) {
     const k = u.work.kind;
     if (k === 'road') t.road = 1;
+    else if (k === 'rail') t.rail = 1;
     else if (k === 'irr') { t.irr = 1; t.mine = 0; }
     else if (k === 'mine') { t.mine = 1; t.irr = 0; }
     else if (k === 'clear') { t.t = t.t === 'forest' ? 'plains' : 'grass'; t.sp = -1; t.irr = 0; t.mine = 0; }
@@ -928,6 +935,7 @@ function progressWork(u) {
 // ---------------------------------------------------------------------------
 function processCity(c) {
   const civ = G.civs[c.owner];
+  if (civ.techs.includes('railroad')) G.tiles[c.tile].rail = 1;
   autoAssign(c);
   let st = cityStats(c);
   // une répartition manuelle qui mène à la famine est abandonnée
@@ -1078,7 +1086,7 @@ function startTurnUnits(ci) {
     }
     // travaux
     if (u.work) progressWork(u);
-    u.mv = maxMoves(u);
+    u.mv = maxMoves(u); u.railSteps = 0;
     if (u.work) u.mv = 0;
     u.done = false;
     // trirème perdue en haute mer
