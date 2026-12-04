@@ -118,7 +118,20 @@ function deserialize(s) {
   }
   G = o;
   G.civs.forEach(c => { c.known = b64dec(c.known, G.W * G.H); });
+  // réparation des anciennes sauvegardes : passagers restés sur place quand leur navire est parti
+  for (const u of Object.values(G.units)) {
+    if (!u.carriedBy) continue;
+    const s = G.units[u.carriedBy];
+    if (s && UNIT[s.type].carry) u.tile = s.tile;
+    else u.carriedBy = 0;
+  }
   initRuntime();
+  // une unité terrestre perdue en mer sans navire rentre dans sa ville la plus proche
+  for (const u of Object.values(G.units)) {
+    if (UNIT[u.type].sea || u.carriedBy || G.tiles[u.tile].t !== 'ocean') continue;
+    const c = nearestOwnCity(u.owner, u.tile);
+    if (c) moveUnitTo(u, c.tile);
+  }
   computeTerritory();
   return G;
 }
@@ -227,8 +240,10 @@ function killUnit(u, reason) {
   EV.emit('unitKilled', u, reason);
 }
 function moveUnitTo(u, tile) {
+  // la cargaison doit être relevée AVANT de déplacer le navire (sinon elle reste sur l'ancienne case)
+  const cargo = UNIT[u.type].carry ? cargoOf(u) : [];
   gridRemove(u); u.tile = tile; gridAdd(u);
-  if (UNIT[u.type].carry) for (const c of cargoOf(u)) { gridRemove(c); c.tile = tile; gridAdd(c); }
+  for (const c of cargo) { gridRemove(c); c.tile = tile; gridAdd(c); }
   revealAround(u.owner, tile, visionRadius(u));
 }
 function cargoOf(ship) { return unitsAt(ship.tile).filter(x => x.carriedBy === ship.id); }
