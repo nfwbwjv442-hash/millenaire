@@ -120,9 +120,10 @@ function placeLandmasses(mode, civs, seed) {
   const rnd = mulberry32(seed ^ 0x2f6b), N = MAP.N;
   const list = [];
   if (mode === 'archipel') {
-    const big = civs + 1 + Math.floor(rnd() * 3), small = civs * 2 + Math.floor(rnd() * 4);
-    for (let k = 0; k < big; k++) list.push(0.85 + rnd() * 0.45);
-    for (let k = 0; k < small; k++) list.push(0.35 + rnd() * 0.25);
+    // une grande île par peuple (de quoi fonder 4 à 6 villes), quelques îles libres et des îlots
+    const big = civs + 1 + Math.floor(rnd() * 2), small = civs + Math.floor(rnd() * 3);
+    for (let k = 0; k < big; k++) list.push(1.0 + rnd() * 0.3);
+    for (let k = 0; k < small; k++) list.push(0.3 + rnd() * 0.2);
   } else {
     const big = civs <= 3 ? 2 : civs <= 6 ? 2 + Math.floor(rnd() * 2) : 3;
     for (let k = 0; k < big; k++) list.push(2.2 + rnd() * 0.9);
@@ -315,8 +316,28 @@ function pickStarts(tiles, n, seed) {
   let minD = Math.floor(Math.sqrt(N / n) * 0.62);
   const isl = LAST_ISLANDS;
   if (isl) {
-    // une masse de terre différente pour chacun tant qu'il y en a assez
+    // chacun sur une des n plus grandes îles, une île différente par peuple
+    const size = {};
+    for (let i = 0; i < N; i++) if (tiles[i].t !== 'ocean') size[isl[i]] = (size[isl[i]] || 0) + 1;
+    const top = new Set(Object.keys(size).sort((a, b) => size[b] - size[a]).slice(0, n).map(Number).filter(k => size[k] >= 50));
+    const big = cands.filter(([i]) => top.has(isl[i]));
     let d2 = minD;
+    while (d2 > 3) {
+      const starts = [], used = new Set();
+      for (const [i] of big) {
+        if (used.has(isl[i])) continue;
+        if (starts.every(s => MAP.dist(s, i) >= d2)) { starts.push(i); used.add(isl[i]); }
+        if (starts.length === n) return starts;
+      }
+      d2--;
+    }
+    // pas assez de grandes îles : on partage les plus grandes plutôt que de démarrer sur un îlot
+    const bigger = cands.filter(([i]) => size[isl[i]] >= 60);
+    for (d2 = minD; d2 > 3; d2--) {
+      const starts = [];
+      for (const [i] of bigger) { if (starts.every(s => MAP.dist(s, i) >= d2)) starts.push(i); if (starts.length === n) return starts; }
+    }
+    d2 = minD;
     while (d2 > 3) {
       const starts = [], used = new Set();
       for (const [i] of cands) {

@@ -25,7 +25,7 @@ function newGame(opts) {
   RNG = mulberry32(seed ^ 0x5bd1e995);
   const sz = MAP_SIZES[opts.size] || MAP_SIZES.normale;
   const rivals = clamp(opts.rivals ?? sz.rivals, 1, 7);
-  const landPct = opts.land === 'archipel' ? 0.3 : opts.land === 'pangee' ? 0.42 : 0.36;
+  const landPct = opts.land === 'archipel' ? 0.34 : opts.land === 'pangee' ? 0.42 : 0.36;
   let tiles, starts;
   for (let attempt = 0; attempt < 8; attempt++) {
     tiles = generateMap({ W: sz.W, H: sz.H, seed: seed + attempt * 101, landPct, mode: opts.land || 'continents', civs: rivals + 1 });
@@ -43,6 +43,8 @@ function newGame(opts) {
   const others = shuffle(CIVS.filter(c => c !== playerCiv)).slice(0, rivals);
   const list = [playerCiv, ...others];
   list.forEach((def, idx) => G.civs.push(makeCiv(def, idx, idx === 0)));
+  // archipels : chacun connaît déjà la Cartographie pour construire des trirèmes et quitter son île
+  if (opts.land === 'archipel') G.civs.forEach(c => { c.techs.push('alphabet', 'maps'); });
   G.civs.push(makeCiv(BARBARIAN, list.length, false, true));
   G.barb = list.length;
   initRuntime();

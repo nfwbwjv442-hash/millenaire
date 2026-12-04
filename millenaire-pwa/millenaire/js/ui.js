@@ -115,6 +115,10 @@ const UI = {
   unitActions(u) {
     const d = UNIT[u.type], out = [];
     const done = () => { u.done = true; this.afterAction(u); };
+    if (d.carry && cargoOf(u).length) {
+      const coast = MAP.neighbors(u.tile).some(j => G.tiles[j].t !== 'ocean');
+      out.push({ icon: '⚓', label: coast ? `Débarquer (${cargoOf(u).length})` : `Cargaison (${cargoOf(u).length})`, primary: coast, fn: () => coast ? this.toast('Touchez la case de terre où débarquer.', '⚓', null, 2200) : this.stackChooser(u.tile, true) });
+    }
     if (canFoundCity(u)) out.push({ icon: '🏛️', label: 'Fonder', primary: true, fn: () => this.foundCityUI(u) });
     for (const k of workOptions(u)) {
       const lab = { road: ['🛤️', 'Route'], rail: ['🚂', 'Voie ferrée'], irr: ['💧', 'Irriguer'], mine: ['⛏️', 'Mine'], clear: ['🪓', TERRAIN[G.tiles[u.tile].t].name === 'Forêt' ? 'Défricher' : 'Assécher'] }[k];
@@ -141,7 +145,6 @@ const UI = {
     if (!d.flags.has('settle') || true) out.push({ icon: '🧭', label: 'Explorer', fn: async () => { u.order = { type: 'explore' }; this.busy = true; await executeOrders(u); this.busy = false; this.afterAction(u, true); } });
     out.push({ icon: '⏳', label: 'Attendre', fn: () => { u.waitTurn = G.turn; this.selectUnit(this.nextUnit(false, u.id)); } });
     out.push({ icon: '⏭️', label: 'Passer', fn: done });
-    if (d.carry && cargoOf(u).length) out.push({ icon: '⚓', label: 'Cargaison', fn: () => this.stackChooser(u.tile, true) });
     if (u.order || u.work || u.fort || u.sentry) out.push({ icon: '✖️', label: 'Annuler', fn: () => { u.order = null; u.work = null; u.fort = 0; u.sentry = 0; this.updateUnitPanel(); } });
     const home = nearestOwnCity(u.owner, u.tile);
     if (home && home.tile !== u.tile) out.push({ icon: '🏠', label: 'Rentrer', fn: () => this.setGoto(u, home.tile, true) });
@@ -191,6 +194,7 @@ const UI = {
   },
   async tryMove(u, to) {
     if (this.busy) return;
+    if (UNIT[u.type].sea && G.tiles[to].t !== 'ocean' && cargoOf(u).length && !(cityAt(to) && cityAt(to).owner === u.owner) && !enemyAt(u.owner, to)) return this.unloadUI(u, to);
     const en = enemyAt(u.owner, to);
     if (en && atWar(u.owner, en.owner) && en.units.length) {
       const d = UNIT[u.type];
@@ -361,6 +365,35 @@ const UI = {
       return;
     }
     this.tileInfo(tile);
+  },
+  // débarquement : chaque passager encore capable de bouger descend sur la case de terre choisie
+  unloadUI(ship, to) {
+    const list = cargoOf(ship);
+    const go = async (units) => {
+      this.busy = true; let moved = 0, tired = 0, last = null;
+      for (const x of units) {
+        if (x.mv <= 0) { tired++; continue; }
+        x.sentry = 0; x.fort = 0; x.done = false;
+        const r = stepUnit(x, to);
+        if (r === 'moved' || r === 'captured') { moved++; last = x; await R.waitAnims(); }
+      }
+      this.busy = false; this.updateHud();
+      if (!moved) { SFX.play('error'); this.toast(tired ? 'Les passagers ont déjà bougé ce tour : débarquement au prochain tour.' : 'Impossible de débarquer ici.', '⚓'); return; }
+      if (tired) this.toast(`${plural(tired, 'passager')} ${tired > 1 ? 'débarqueront' : 'débarquera'} au prochain tour.`, '⚓');
+      this.selectUnit(last.id, false);
+    };
+    const body = h('div', { class: 'list' });
+    let m;
+    for (const x of list) {
+      const d = UNIT[x.type];
+      body.append(h('button', { class: 'row', onclick: () => { m.close(); setTimeout(() => go([x]), 200); } },
+        h('span', { class: 'u-ico sm', style: { background: G.civs[x.owner].color } }, this.uIcon(x.type)),
+        h('span', { class: 'grow' }, h('b', null, d.name + (x.vet ? ' ★' : '')), h('small', null, x.mv > 0 ? `👣 ${Math.ceil(x.mv / 3)}/${maxMoves(x) / 3} · prêt à débarquer` : 'a déjà bougé ce tour')),
+        h('span', { class: 'chev' }, '›')));
+    }
+    m = this.modal({ title: 'Débarquer', body, buttons: [
+      { label: 'Annuler', value: false },
+      { label: 'Tout débarquer', primary: true, action: () => { setTimeout(() => go(list), 200); } }] });
   },
   stackChooser(tile, cargoOnly = false) {
     let list = unitsAt(tile).filter(x => x.owner === G.human);
