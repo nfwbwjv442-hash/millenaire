@@ -1,6 +1,6 @@
 'use strict';
 // Version du jeu : affichée sur l'écran titre, reprise dans le nom du cache (sw.js) et du zip de mise à jour
-const GAME_VERSION = '2.5';
+const GAME_VERSION = '2.6';
 // ============================================================================
 //  MILLÉNAIRE — données de règles
 // ============================================================================

@@ -462,7 +462,7 @@ const UI = {
     const next = this.nextUnit();
     this.selectUnit(next);
     if (!next) { const c = civCities(G.human)[0]; }
-    saveGame('auto');
+    if (!saveGame() && !this._saveWarned) { this._saveWarned = true; this.toast('Sauvegarde impossible : mémoire pleine. Supprimez une ancienne partie (Menu → Mes parties).', '⚠️', null, 6000); }
     this.pump();
   },
   async endTurn() {
@@ -1185,16 +1185,15 @@ const UI = {
   menu() {
     let m;
     const body = h('div', { class: 'menu-list' },
-      h('button', { class: 'btn', onclick: () => { const ok = saveGame('manual'); m.close(); this.toast(ok ? 'Partie sauvegardée.' : 'Échec de la sauvegarde.', '💾'); } }, '💾 Sauvegarder'),
-      h('button', { class: 'btn', disabled: !saveMeta('manual'), onclick: () => { m.close(); if (loadGame('manual')) this.afterLoad(); } }, '📂 Charger la sauvegarde' + (saveMeta('manual') ? ` (${saveMeta('manual').year})` : '')),
-      h('button', { class: 'btn', onclick: () => { m.close(); this.techTree(); } }, '🌳 Arbre des connaissances'),
+      h('button', { class: 'btn', onclick: () => { const ok = saveGame(); m.close(); this.toast(ok ? 'Partie sauvegardée.' : 'Échec de la sauvegarde : mémoire pleine ? Supprimez une ancienne partie.', '💾'); } }, '💾 Sauvegarder'),
+      h('button', { class: 'btn', onclick: () => { m.close(); this.savesPanel(); } }, `📂 Mes parties (${gameList().length})`),      h('button', { class: 'btn', onclick: () => { m.close(); this.techTree(); } }, '🌳 Arbre des connaissances'),
       h('button', { class: 'btn', onclick: () => { m.close(); this.ratesPanel(); } }, '⚖️ Trésor & gouvernement'),
       h('button', { class: 'btn', onclick: () => { m.close(); this.help(); } }, '❓ Comment jouer'),
       h('label', { class: 'toggle' }, h('input', { type: 'checkbox', id: 'opt-sound', checked: this.settings.sound, onchange: e => { this.settings.sound = SFX.sfxOn = e.target.checked; this.saveSettings(); } }), 'Effets sonores'),
       h('label', { class: 'toggle' }, h('input', { type: 'checkbox', id: 'opt-music', checked: this.settings.music, onchange: e => { this.settings.music = e.target.checked; SFX.setMusic(e.target.checked); this.saveSettings(); } }), 'Musique'),
       h('label', { class: 'toggle' }, h('input', { type: 'checkbox', id: 'opt-fast', checked: this.settings.fastAI, onchange: e => { this.settings.fastAI = e.target.checked; this.saveSettings(); } }), 'Tours adverses rapides'),
       h('label', { class: 'toggle' }, h('input', { type: 'checkbox', id: 'opt-confirm', checked: this.settings.confirmAttack, onchange: e => { this.settings.confirmAttack = e.target.checked; this.saveSettings(); } }), 'Confirmer les attaques'),
-      h('button', { class: 'btn danger', onclick: async () => { m.close(); if (await this.confirm('Nouvelle partie', 'Abandonner la partie en cours ? Elle reste disponible dans la sauvegarde automatique jusqu’au prochain tour.', 'Nouvelle partie')) this.titleScreen(true); } }, '🗺️ Nouvelle partie'),
+      h('button', { class: 'btn danger', onclick: async () => { m.close(); if (await this.confirm('Nouvelle partie', 'La partie en cours est sauvegardée et restera disponible dans « Mes parties ».', 'Nouvelle partie')) { saveGame(); this.titleScreen(true); } } }, '🗺️ Nouvelle partie'),
     );
     m = this.modal({ title: 'Millénaire', body, buttons: [{ label: 'Reprendre', primary: true }] });
   },
@@ -1220,9 +1219,10 @@ const UI = {
   // ============================================================== titre
   titleScreen(force) {
     const ts = $('title');
+    this._titleForce = !!force;
     ts.innerHTML = '';
     ts.classList.add('show');
-    const meta = saveMeta('auto');
+    const meta = lastGame(), nSaves = gameList().length;
     const st = { civ: 'gaul', size: 'normale', rivals: null, difficulty: 1, land: 'continents', barbarians: 2 };
     const pane = h('div', { class: 't-pane' });
     const chips = (label, key, list) => h('div', { class: 'opt' }, h('h4', null, label), h('div', { class: 'chips' }, ...list.map(([v, l]) => h('button', { class: 'chip' + (st[key] === v ? ' on' : ''), onclick: e => { st[key] = v; e.target.parentNode.querySelectorAll('.chip').forEach(x => x.classList.remove('on')); e.target.classList.add('on'); SFX.unlock(); SFX.play('click'); } }, l))));
@@ -1238,18 +1238,52 @@ const UI = {
       chips('Rivaux', 'rivals', [[null, 'Auto'], [2, '2'], [3, '3'], [4, '4'], [5, '5'], [6, '6'], ['random', '🎲']]),
       chips('Difficulté', 'difficulty', DIFFICULTY.map((d, i) => [i, d.name])),
       chips('Barbares', 'barbarians', [...BARB_LEVELS.map((b, i) => [i, b.name]), ['random', '🎲']]),
+      // même code + mêmes réglages = exactement la même partie (pour jouer à deux en parallèle)
+      h('div', { class: 'opt' }, h('h4', null, 'Code de partie (facultatif)'),
+        h('input', { type: 'text', inputmode: 'numeric', placeholder: 'au hasard', maxlength: 9, class: 'seed-input', autocomplete: 'off',
+          oninput: e => { const v = e.target.value.replace(/\D/g, ''); e.target.value = v; st.seed = v ? parseInt(v, 10) : 0; } })),
       h('button', { class: 'btn primary big', onclick: () => { SFX.unlock(); this.startNew(st); } }, 'Fonder une civilisation'),
       h('button', { class: 'btn big surprise', onclick: () => { SFX.unlock(); this.startNew({ ...st, civ: 'random', size: 'random', land: 'random', rivals: 'random', barbarians: 'random' }); } }, '🎲 Partie surprise (tout au hasard)'),
     );
     ts.append(h('div', { class: 't-inner' },
       h('div', { class: 't-brand' }, h('div', { class: 't-mark' }, '⌖'), h('h1', null, 'Millénaire'), h('p', null, 'Bâtissez un empire qui traverse les âges')),
-      meta && !force ? h('button', { class: 'btn primary big', onclick: () => { SFX.unlock(); if (loadGame('auto')) { ts.classList.remove('show'); this.afterLoad(); } } }, `Continuer · ${meta.civ}, ${meta.year}`) : null,
-      meta && force ? h('button', { class: 'btn', onclick: () => { ts.classList.remove('show'); } }, 'Retour à la partie') : null,
+      meta && !force ? h('button', { class: 'btn primary big', onclick: () => { SFX.unlock(); if (loadGame(meta.gid)) { ts.classList.remove('show'); this.afterLoad(); } } }, `Continuer · ${meta.civ}, ${meta.year}`) : null,
+      nSaves ? h('button', { class: 'btn big', onclick: () => { SFX.unlock(); this.savesPanel(); } }, `📂 Mes parties (${nSaves})`) : null,
+      force && G && G.civs ? h('button', { class: 'btn', onclick: () => { ts.classList.remove('show'); } }, 'Retour à la partie') : null,
       h('details', { class: 't-new', open: !meta || force ? true : null }, h('summary', null, 'Nouvelle partie'), pane),
       h('p', { class: 't-foot' }, `Millénaire v${GAME_VERSION}`),
       h('p', { class: 't-foot' }, 'Astuce iPhone : Partager → « Sur l’écran d’accueil » pour jouer en plein écran, même hors ligne.')));
   },
+  // liste des parties sauvegardées : reprendre ou supprimer
+  savesPanel() {
+    let m;
+    const list = gameList(), cur = G && G.gid;
+    const sizes = { petite: 'petit monde', normale: 'monde normal', grande: 'grand monde' };
+    const when = d => d ? new Date(d).toLocaleString('fr-FR', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : '';
+    const body = h('div', { class: 'prod-list' });
+    if (!list.length) body.append(h('p', { class: 'dim' }, 'Aucune partie sauvegardée.'));
+    for (const g of list) {
+      const isCur = g.gid === cur;
+      body.append(h('div', { class: 'row static save-row' },
+        h('span', { class: 'flag', style: { background: g.color || '#888' } }),
+        h('span', { class: 'grow' }, h('b', null, g.civ + (isCur ? ' (en cours)' : '') + (g.over ? ' — terminée' : '')),
+          h('small', null, [g.year, g.turn ? `tour ${g.turn}` : '', sizes[g.size] || '', g.seed ? `code ${g.seed}` : '', g.note || '', when(g.date)].filter(Boolean).join(' · '))),
+        h('button', { class: 'btn primary', onclick: () => {
+          if (isCur) { m.close(); $('title').classList.remove('show'); return; }
+          if (G && G.civs && G.gid) saveGame(); // on range la partie en cours avant d'en ouvrir une autre
+          m.close();
+          if (loadGame(g.gid)) { $('title').classList.remove('show'); this.afterLoad(); } else this.toast('Impossible de charger cette partie.', '⚠️');
+        } }, isCur ? 'Reprendre' : 'Jouer'),
+        h('button', { class: 'btn danger', onclick: async () => {
+          if (!(await this.confirm('Supprimer cette partie ?', `${g.civ}, ${g.year} : la sauvegarde sera effacée définitivement.`, 'Supprimer'))) return;
+          deleteSave(g.gid); m.close(); this.savesPanel();
+          if ($('title').classList.contains('show')) this.titleScreen(this._titleForce);
+        } }, '🗑️')));
+    }
+    m = this.modal({ title: 'Mes parties', body, wide: true, buttons: [{ label: 'Fermer', primary: true }] });
+  },
   startNew(st0) {
+    if (G && G.civs && G.gid) saveGame(); // la partie en cours reste dans « Mes parties »
     // tirages au sort : peuple, taille, terres, nombre de rivaux
     const pickOne = a => a[Math.floor(Math.random() * a.length)];
     const st = { ...st0 }, drawn = [];
@@ -1262,7 +1296,7 @@ const UI = {
     $('title').classList.remove('show');
     $('loading').classList.add('show');
     setTimeout(() => {
-      newGame({ civ: st.civ, size: st.size, rivals: st.rivals ?? undefined, difficulty: st.difficulty, land: st.land, barbarians: st.barbarians });
+      newGame({ civ: st.civ, size: st.size, rivals: st.rivals ?? undefined, difficulty: st.difficulty, land: st.land, barbarians: st.barbarians, seed: st.seed || undefined });
       R.citySprites = {};
       $('loading').classList.remove('show');
       const s = civUnits(G.human)[0];
@@ -1272,7 +1306,8 @@ const UI = {
       this.notify({ icon: '🏕️', title: `${yearLabel(1)}`, body: h('div', null,
         h('p', null, `Le peuple des ${G.civs[G.human].name} attend vos ordres, ${G.civs[G.human].leader}.`),
         drawn.length ? h('p', null, `🎲 Tirage : monde ${{ petite: 'petit', normale: 'normal', grande: 'grand' }[st.size]} · ${{ continents: 'continents', pangee: 'pangée', archipel: 'archipels' }[st.land]} · ${G.civs.filter(c => !c.barbarian).length - 1} rivaux.`) : null,
-        h('p', { class: 'dim' }, 'Vos colons (🏕️) peuvent fonder une ville dès maintenant. Explorez avec vos guerriers et faites travailler vos ouvriers.')),
+        h('p', { class: 'dim' }, 'Vos colons (🏕️) peuvent fonder une ville dès maintenant. Explorez avec vos guerriers et faites travailler vos ouvriers.'),
+        h('p', { class: 'dim' }, `Code de la partie : ${G.seed}`)),
         buttons: [{ label: 'Commencer', primary: true }] });
       this.startPlayerTurn();
     }, 60);

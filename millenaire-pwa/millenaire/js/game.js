@@ -33,7 +33,7 @@ function newGame(opts) {
     if (starts.length === rivals + 1) break;
   }
   G = {
-    v: 1, seed, W: sz.W, H: sz.H, tiles,
+    v: 1, gid: newGameId(), seed, W: sz.W, H: sz.H, tiles,
     turn: 1, diff: opts.difficulty ?? 2,
     civs: [], units: {}, cities: {}, wonders: {}, nextId: 1,
     log: [], over: null, human: 0, spaceRace: null,
@@ -107,6 +107,7 @@ function serialize() {
   const keys = Object.keys(TERRAIN);
   o.tiles = G.tiles.map(t => [keys.indexOf(t.t), t.sp, t.river, t.riverTo, t.road, t.irr, t.mine, t.hut, t.rail || 0, t.farm || 0]);
   o.tilesPacked = 1;
+  o.rng = RNG.state ? RNG.state() : null; // le hasard reprend au même point après un rechargement
   return JSON.stringify(o);
 }
 function deserialize(s) {
@@ -116,6 +117,8 @@ function deserialize(s) {
     o.tiles = o.tiles.map(a => ({ t: keys[a[0]], sp: a[1], river: a[2], riverTo: a[3], road: a[4], irr: a[5], mine: a[6], hut: a[7], rail: a[8] || 0, farm: a[9] || 0 }));
     delete o.tilesPacked;
   }
+  if (o.rng != null) RNG = mulberry32(o.rng);
+  delete o.rng;
   G = o;
   G.civs.forEach(c => { c.known = b64dec(c.known, G.W * G.H); });
   // réparation des anciennes sauvegardes : passagers restés sur place quand leur navire est parti
@@ -138,15 +141,71 @@ function deserialize(s) {
 function b64enc(u8) { let s = ''; for (let i = 0; i < u8.length; i += 4096) s += String.fromCharCode.apply(null, u8.subarray(i, i + 4096)); return btoa(s); }
 function b64dec(s, n) { const b = atob(s), u = new Uint8Array(n); for (let i = 0; i < b.length; i++) u[i] = b.charCodeAt(i); return u; }
 
-function saveGame(slot = 'auto') {
-  try { localStorage.setItem('millenaire_' + slot, serialize()); localStorage.setItem('millenaire_' + slot + '_meta', JSON.stringify({ turn: G.turn, year: yearLabel(G.turn), civ: G.civs[G.human].name, date: Date.now() })); return true; }
-  catch (e) { console.warn('save failed', e); return false; }
+// ---------------------------------------------------------------------------
+// Parties sauvegardées : une sauvegarde par partie (clé millenaire_game_<gid>), plus un index millenaire_games
+// ---------------------------------------------------------------------------
+function newGameId() { return 'g' + Date.now().toString(36); }
+function gameList() {
+  migrateSaves();
+  try { const l = JSON.parse(localStorage.getItem('millenaire_games') || '[]'); return Array.isArray(l) ? l : []; } catch (e) { return []; }
 }
-function loadGame(slot = 'auto') {
-  try { const s = localStorage.getItem('millenaire_' + slot); if (!s) return false; deserialize(s); EV.emit('loaded'); return true; }
-  catch (e) { console.warn('load failed', e); return false; }
+function setGameList(l) { localStorage.setItem('millenaire_games', JSON.stringify(l.sort((a, b) => b.date - a.date))); }
+// anciennes versions : deux emplacements « auto » et « manual » → repris comme deux parties (les anciennes clés restent en place)
+let _migrated = false;
+function migrateSaves() {
+  if (_migrated) return; _migrated = true;
+  try {
+    if (localStorage.getItem('millenaire_migrated')) return;
+    let list = []; try { list = JSON.parse(localStorage.getItem('millenaire_games') || '[]'); } catch (e) {}
+    for (const slot of ['auto', 'manual']) {
+      const s = localStorage.getItem('millenaire_' + slot);
+      let m = null; try { m = JSON.parse(localStorage.getItem('millenaire_' + slot + '_meta')); } catch (e) {}
+      if (!s || !m) continue;
+      const gid = 'old_' + slot;
+      localStorage.setItem('millenaire_game_' + gid, s);
+      list.push({ gid, civ: m.civ, year: m.year, turn: m.turn, date: m.date || 0, note: slot === 'manual' ? 'ancienne sauvegarde manuelle' : '' });
+    }
+    setGameList(list);
+    if (!localStorage.getItem('millenaire_last') && list.length) localStorage.setItem('millenaire_last', list[0].gid);
+    localStorage.setItem('millenaire_migrated', '1');
+  } catch (e) { console.warn('migration des sauvegardes', e); }
 }
-function saveMeta(slot) { try { return JSON.parse(localStorage.getItem('millenaire_' + slot + '_meta')); } catch (e) { return null; } }
+// sauvegarde la partie en cours dans son propre emplacement (l'argument des anciennes versions est ignoré)
+function saveGame() {
+  if (!G || !G.civs) return false;
+  if (!G.gid) G.gid = newGameId();
+  try {
+    localStorage.setItem('millenaire_game_' + G.gid, serialize());
+    const civ = G.civs[G.human];
+    const list = gameList().filter(x => x.gid !== G.gid);
+    list.push({ gid: G.gid, civ: civ.name, leader: civ.leader, color: civ.color, year: yearLabel(G.turn), turn: G.turn, date: Date.now(),
+      seed: G.seed, size: G.opts && G.opts.size, land: G.opts && G.opts.land, over: !!G.over });
+    setGameList(list);
+    localStorage.setItem('millenaire_last', G.gid);
+    return true;
+  } catch (e) { console.warn('save failed', e); return false; }
+}
+function loadGame(gid) {
+  try {
+    const s = localStorage.getItem('millenaire_game_' + gid); if (!s) return false;
+    deserialize(s);
+    if (!G.gid) G.gid = gid;
+    localStorage.setItem('millenaire_last', gid);
+    EV.emit('loaded'); return true;
+  } catch (e) { console.warn('load failed', e); return false; }
+}
+// suppression demandée par le joueur depuis « Mes parties »
+function deleteSave(gid) {
+  try {
+    localStorage.removeItem('millenaire_game_' + gid);
+    setGameList(gameList().filter(x => x.gid !== gid));
+    if (localStorage.getItem('millenaire_last') === gid) localStorage.removeItem('millenaire_last');
+  } catch (e) { console.warn('delete failed', e); }
+}
+function lastGame() {
+  const list = gameList(), gid = localStorage.getItem('millenaire_last');
+  return list.find(x => x.gid === gid) || list[0] || null;
+}
 
 // ---------------------------------------------------------------------------
 // Calendrier
@@ -201,6 +260,7 @@ function markVisDirty() { for (let i = 0; i < G._visDirty.length; i++) G._visDir
 // Territoire
 // ---------------------------------------------------------------------------
 function computeTerritory() {
+  resDirty();
   const own = G._owner; own.fill(-1);
   const best = new Float32Array(G.W * G.H).fill(1e9);
   for (const c of Object.values(G.cities)) {
@@ -269,11 +329,14 @@ function tileResource(tile) {
   return null;
 }
 // production propre : cases exploitées sur son territoire
+// cache invalidé à chaque changement de territoire ou de travaux (pas d'horloge : la partie doit rester déterministe)
 const _resCache = {};
+let _resEpoch = 0;
+function resDirty() { _resEpoch++; }
 function resProduced(ci) {
-  const k = _resCache[ci], now = performance.now();
-  if (k && k.turn === G.turn && now - k.t < 300) return { ...k.v };
-  const v = resProducedRaw(ci); _resCache[ci] = { turn: G.turn, t: now, v };
+  const k = _resCache[ci];
+  if (k && k.turn === G.turn && k.epoch === _resEpoch && k.G === G) return { ...k.v };
+  const v = resProducedRaw(ci); _resCache[ci] = { turn: G.turn, epoch: _resEpoch, G, v };
   return { ...v };
 }
 function resProducedRaw(ci) {
@@ -1129,6 +1192,7 @@ function progressWork(u) {
     else if (k === 'farm') t.farm = 1;
     else if (k === 'mine') { t.mine = 1; t.irr = 0; t.farm = 0; }
     else if (k === 'clear') { t.t = t.t === 'forest' ? 'plains' : 'grass'; t.sp = -1; t.irr = 0; t.mine = 0; t.farm = 0; }
+    resDirty();
     for (const h of [u, ...helpers]) { h.work = null; }
     EV.emit('workDone', u.tile, k, u.owner);
     return true;

@@ -38,7 +38,8 @@ GitHub → dossier `millenaire-pwa/millenaire` → Add file → Upload files →
   2.3 passagers qui suivent leur navire, numéro de version ·
   2.4 ville prise : annexer (1 à 3 technologies) ou raser (or + une chance sur deux d'une technologie) ; canal (Construction) ;
   champs cultivés (Industrialisation, +50 % de nourriture) ; l'IA espace ses villes de 4 cases et limite leur nombre au seuil de bonheur ·
-  2.5 ressources = accès (une mine suffit, une mine vendue ne sert plus chez soi) ; agressivité des barbares au choix.
+  2.5 ressources = accès (une mine suffit, une mine vendue ne sert plus chez soi) ; agressivité des barbares au choix ·
+  2.6 plusieurs parties sauvegardées (« Mes parties ») ; code de partie ; hasard sauvegardé (parties rejouables à l'identique).
 
 ## Architecture (`millenaire-pwa/millenaire/`)
 
@@ -67,6 +68,8 @@ Mouvements en tiers : `u.mv` = points × 3 ; route = 1, voie ferrée = 0 (plafon
 - **iPhone (PWA)** : hauteur en `100vh` en mode application ; la carte se redimensionne via `ResizeObserver`/`visualViewport` ; les fenêtres ne doivent pas faire défiler la page.
 - **Difficulté** : `aiBonus` > 1 et `aiScience` > 1 avantagent l'IA ; les niveaux faciles ont des valeurs < 1.
 - **Ressources** (depuis 2.5) : `resFree` = accès = mines (cases minées ou sous une ville, sur son territoire) + achats − ventes ; ≥ 1 suffit pour construire sans limite (rien n'est réservé par unité). `resSellable` = mines − ventes (on ne revend pas un achat).
+- **Déterminisme** (depuis 2.6) : même code (`G.seed`) + mêmes réglages + mêmes actions = même partie, rechargement compris (`o.rng` dans la sauvegarde). Tout hasard de jeu passe par `rand`/`pick`/`chance`/`shuffle` (jamais `Math.random`, ni horloge dans la logique de jeu). Sert à jouer en miroir avec le propriétaire.
+- **Sauvegardes** (depuis 2.6) : une par partie, `millenaire_game_<gid>` + index `millenaire_games` + `millenaire_last`. Les anciennes clés `millenaire_auto`/`manual` ont été reprises (`migrateSaves`) et laissées en place.
 - **Barbares** : niveau `G.opts.barb` (index de `BARB_LEVELS`, « Normaux » si absent) ; lire via `barbLevel()`. `canBuildUnit`/`canBuildBuilding` ont un paramètre `ignoreRes` pour afficher les objets « ressource manquante ».
 
 ## Tests
