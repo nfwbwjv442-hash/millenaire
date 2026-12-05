@@ -1209,6 +1209,7 @@ const UI = {
       meta && !force ? h('button', { class: 'btn primary big', onclick: () => { SFX.unlock(); if (loadGame('auto')) { ts.classList.remove('show'); this.afterLoad(); } } }, `Continuer · ${meta.civ}, ${meta.year}`) : null,
       meta && force ? h('button', { class: 'btn', onclick: () => { ts.classList.remove('show'); } }, 'Retour à la partie') : null,
       h('details', { class: 't-new', open: !meta || force ? true : null }, h('summary', null, 'Nouvelle partie'), pane),
+      h('p', { class: 't-foot' }, `Millénaire v${GAME_VERSION}`),
       h('p', { class: 't-foot' }, 'Astuce iPhone : Partager → « Sur l’écran d’accueil » pour jouer en plein écran, même hors ligne.')));
   },
   startNew(st0) {

@@ -1,5 +1,5 @@
 // Service worker : tout le jeu est mis en cache pour jouer hors ligne.
-const CACHE = 'millenaire-v13';
+const CACHE = 'millenaire-v2.3';
 const ASSETS = [
   './', 'index.html', 'manifest.webmanifest', 'css/style.css',
   'js/data.js', 'js/map.js', 'js/game.js', 'js/ai.js', 'js/audio.js', 'js/render.js', 'js/ui.js', 'js/main.js',

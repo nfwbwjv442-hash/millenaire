@@ -1,0 +1,86 @@
+# Millénaire — consignes pour Claude
+
+Jeu de stratégie 4X au tour par tour, en vue isométrique, pour iPhone (PWA).
+HTML/CSS/JavaScript pur : aucune dépendance, aucune étape de compilation, graphismes et sons générés par le code.
+Le propriétaire (Flavien) joue sur iPhone et pilote souvent Claude depuis son téléphone : **réponses en français**, courtes et concrètes.
+
+## Où est le jeu
+
+- Dépôt GitHub : `nfwbwjv442-hash/millenaire`, branche `main`.
+- **Le jeu publié est uniquement le dossier `millenaire-pwa/millenaire/`** (GitHub Pages) :
+  https://nfwbwjv442-hash.github.io/millenaire/millenaire-pwa/millenaire/
+- À la racine du dépôt traînent des copies `css/`, `js/`, `sw.js` envoyées par erreur : **ne pas les modifier ni s'en servir**
+  (et ne jamais supprimer de fichier : consigne de l'organisation ; le signaler au propriétaire si besoin).
+- `tools/smoke.js` : test automatique (voir plus bas). `CLAUDE.md` : ce fichier.
+
+## Façon de travailler (sessions depuis le téléphone)
+
+1. Lire la demande, regarder les captures d'écran jointes, retrouver le code en cause avant de corriger.
+2. Corriger dans `millenaire-pwa/millenaire/`.
+3. **Monter la version** (voir « Version ») — à chaque livraison, sans exception.
+4. Tester (voir « Tests ») ; ne pas annoncer « corrigé » sans l'avoir vérifié.
+5. **Commit et push directement sur `main`** : le propriétaire le demande, GitHub Pages republie tout seul en 1 à 2 minutes.
+   Message de commit en français, première ligne courte, puis le détail.
+6. Répondre en français : ce qui a changé, ce qui a été vérifié, ce qui ne l'a pas été, le numéro de version,
+   et rappeler sur iPhone : fermer complètement l'appli puis la relancer deux fois ; la version s'affiche en bas de l'écran titre.
+
+Si le push est refusé (compte GitHub non relié à la session) : le dire tout de suite et fournir à la place un zip
+`millenaire-vX.Y.zip` contenant `css/`, `js/`, `sw.js` (et tout autre fichier modifié) à glisser via
+GitHub → dossier `millenaire-pwa/millenaire` → Add file → Upload files → Commit changes.
+
+## Version
+
+- `GAME_VERSION` dans `js/data.js` (affichée sur l'écran titre) **et** `CACHE` dans `sw.js` (`'millenaire-vX.Y'`) doivent toujours être identiques.
+- Changer le nom du cache est indispensable : sinon l'iPhone garde l'ancienne version hors ligne.
+- +0.1 par livraison (2.3 → 2.4…), +1.0 pour une très grosse nouveauté.
+- Historique : 1.0 origine · 2.0 voie ferrée, ressources, amélioration d'unités, icônes, bouton Annuler, science de l'IA ·
+  2.1 vraies îles/continents, parties au hasard · 2.2 grandes îles de départ, Cartographie offerte en archipel, débarquement ·
+  2.3 passagers qui suivent leur navire, numéro de version.
+
+## Architecture (`millenaire-pwa/millenaire/`)
+
+Scripts classiques chargés dans l'ordre par `index.html`, tout en variables globales (pas de modules) :
+
+| Fichier | Rôle |
+|---|---|
+| `js/data.js` | Règles : terrains, `WORK_TIME`, technologies, unités (`UNITS_RAW` : id, nom, att, déf, mvt, pv, puissance, coût, tech, obsolète par, flags, icône), bâtiments, merveilles, gouvernements, peuples, `DIFFICULTY`, ressources stratégiques (`RESOURCES`, `RES_NEEDS`, `BUILD_RES`), `GAME_VERSION`. |
+| `js/map.js` | Grille isométrique `MAP` (coordonnées A/B, carte cylindrique qui boucle en largeur), bruit, `generateMap` (îles/continents par « masses de terre », pangée au bruit), `pickStarts`. |
+| `js/game.js` | État `G`, création de partie (`newGame`), sauvegarde (`serialize`/`deserialize`, cases compactées en tableaux), déplacements (`moveCost`, `canEnter`, `stepUnit`, `moveUnitTo`), combat, villes, production, travaux, ressources et accords, fin de tour (`runEndTurn`). |
+| `js/ai.js` | A* (`findPath`, options `unknown`/`closest` pour le joueur), ordres (`executeOrders` : aller à, explorer, travail auto), IA des civilisations. |
+| `js/render.js` | Rendu canvas `R` : carte, unités, étiquettes des villes (avec production en cours), minicarte, icônes dessinées `UNIT_ART` (blindés, destroyer, navire de ligne, transport). |
+| `js/ui.js` | Interface `UI` : HUD, panneau d'unité et actions, fenêtres (`modal`, `confirm`), villes, production, science, diplomatie, écran titre. |
+| `js/audio.js`, `js/main.js` | Sons générés ; démarrage et service worker. |
+| `sw.js` | Cache hors ligne (réseau d'abord) — nom du cache = version. |
+
+Mouvements en tiers : `u.mv` = points × 3 ; route = 1, voie ferrée = 0 (plafonné à 40 pas par tour via `u.railSteps`).
+
+## Pièges déjà rencontrés (ne pas les réintroduire)
+
+- **Navires** : `moveUnitTo` doit relever la cargaison (`cargoOf`) **avant** de déplacer le navire, sinon les passagers restent invisibles sur l'ancienne case. `deserialize` répare les vieilles sauvegardes.
+- **Fenêtres** : dans `UI.modal`, seule une `action` qui renvoie `false` garde la fenêtre ouverte ; un bouton `value: false` (Annuler) doit la fermer.
+- **Sauvegarde** : une nouvelle propriété de case doit être ajoutée à la fois dans `serialize` et `deserialize` (tableau compacté) avec une valeur par défaut pour les anciennes parties (ex. `rail: a[8] || 0`).
+- **Anciennes sauvegardes** : toute nouvelle donnée de `G` doit tolérer son absence (ex. `G.deals || (G.deals = [])`).
+- **iPhone (PWA)** : hauteur en `100vh` en mode application ; la carte se redimensionne via `ResizeObserver`/`visualViewport` ; les fenêtres ne doivent pas faire défiler la page.
+- **Difficulté** : `aiBonus` > 1 et `aiScience` > 1 avantagent l'IA ; les niveaux faciles ont des valeurs < 1.
+- **Ressources** : `resFree` = production (cases minées ou sous une ville, sur son territoire) + accords − ce qui est déjà réservé. `canBuildUnit`/`canBuildBuilding` ont un paramètre `ignoreRes` pour afficher les objets « ressource manquante ».
+
+## Tests
+
+Chromium et Playwright sont préinstallés dans les sessions cloud (ne pas les réinstaller).
+
+```bash
+# depuis la racine du dépôt : serveur local + test de fumée (cartes, 40 tours d'IA, sauvegarde/chargement)
+(cd millenaire-pwa/millenaire && python3 -m http.server 8765 >/dev/null 2>&1 &) ; sleep 1 ; node tools/smoke.js
+```
+
+- Le serveur doit être lancé dans la même commande que le test (il ne survit pas d'un appel à l'autre).
+- `node --check js/*.js` pour la syntaxe.
+- Pour un bug précis : écrire un petit script Playwright (iPhone 13 émulé) qui reproduit la situation via les fonctions globales
+  (`newGame`, `createUnit`, `foundCity`, `UI.selectUnit`, `UI.tryMove`…), vérifier avant/après, et faire une capture si l'affichage est en jeu.
+- Après `deserialize`, `G` est un nouvel objet : relire `G.civs[...]`, `G.units[...]` au lieu de garder d'anciennes références.
+
+## Style
+
+- Code et commentaires en français, comme l'existant ; pas de bibliothèque externe.
+- Textes du jeu en français soigné (apostrophes typographiques ’, guillemets « »).
+- Pas de copie d'un jeu existant (noms, visuels, arbre des technologies recopié) : s'inspirer de mécaniques, rester original.
