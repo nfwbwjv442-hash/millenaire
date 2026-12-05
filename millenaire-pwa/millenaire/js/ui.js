@@ -716,11 +716,11 @@ const UI = {
     EV.on('newGov', ci => { if (ci === G.human) { this.notify({ icon: '📜', title: 'Nouveau gouvernement', body: h('p', null, `Votre peuple adopte : ${GOVS[G.civs[ci].gov].name}. ${GOVS[G.civs[ci].gov].desc}`) }); this.updateHud(); } else if (G.civs[G.human].contact[ci]) this.toast(`Les ${G.civs[ci].name} adoptent : ${GOVS[G.civs[ci].gov].name}.`, '📜'); });
     EV.on('revolution', ci => { if (ci === G.human) this.toast('Révolution ! Le pays traverse une période d’anarchie.', '✊', null, 5000); });
     EV.on('workDone', (tile, k, owner) => { R.dirty = true; });
-    EV.on('needResource', (c, r) => { const k = c.id + ':' + G.turn; if (this._needRes === k) return; this._needRes = k; this.toast(`${c.name} attend 1 ${RESOURCES[r].icon} ${RESOURCES[r].name} libre pour achever ${prodName(c.prod)}.`, RESOURCES[r].icon, c.tile, 3500); });
+    EV.on('needResource', (c, r) => { const k = c.id + ':' + G.turn; if (this._needRes === k) return; this._needRes = k; this.toast(`${c.name} attend un accès à ${RESOURCES[r].icon} ${RESOURCES[r].name} (mine ou achat) pour achever ${prodName(c.prod)}.`, RESOURCES[r].icon, c.tile, 3500); });
     EV.on('dealEnded', (d, why) => {
       const H = G.human; if (d.from !== H && d.to !== H) return;
       const other = G.civs[d.from === H ? d.to : d.from], r = RESOURCES[d.res];
-      const txt = { expired: 'arrive à échéance', war: 'est rompu par la guerre', unpaid: 'est rompu faute de paiement', gone: 'prend fin' }[why] || 'prend fin';
+      const txt = { expired: 'arrive à échéance', war: 'est rompu par la guerre', unpaid: 'est rompu faute de paiement', gone: 'prend fin', lost: 'est rompu : la mine a été perdue' }[why] || 'prend fin';
       this.toast(`L’accord sur ${r.icon} ${r.name} avec les ${other.name} ${txt}.`, '📜');
     });
     EV.on('orderFailed', (u, why) => { if (u.owner === G.human && why === 'obstacle') this.toast(`${UNIT[u.type].name} s’arrête : obstacle sur le chemin.`, '⛔', u.tile, 2200); });
@@ -931,9 +931,9 @@ const UI = {
       body.append(h('h3', null, 'Ressource manquante'));
       for (const p of blocked) {
         const isU = p.kind === 'unit', d = isU ? UNIT[p.id] : BUILD[p.id], r = RESOURCES[d.res];
-        body.append(h('button', { class: 'row dim-row', onclick: () => this.toast(`${d.name} : il faut 1 ${r.icon} ${r.name} libre. Exploitez-en une (mine) ou achetez-en dans la diplomatie.`, r.icon) },
+        body.append(h('button', { class: 'row dim-row', onclick: () => this.toast(`${d.name} : il faut un accès à ${r.icon} ${r.name}. Exploitez-en une (mine), achetez-en dans la diplomatie, ou cessez de vendre la vôtre.`, r.icon) },
           h('span', { class: 'p-ico' }, isU ? this.uIcon(p.id) : d.icon),
-          h('span', { class: 'grow' }, h('b', null, d.name), h('small', null, `Demande 1 ${r.icon} ${r.name}`)),
+          h('span', { class: 'grow' }, h('b', null, d.name), h('small', null, `Demande ${r.icon} ${r.name}`)),
           h('span', { class: 'cost' }, h('b', null, r.icon), h('small', null, 'manquant'))));
       }
     }
@@ -1026,21 +1026,24 @@ const UI = {
   },
 
   // ============================================================== conseillers
-  // ressources stratégiques : libres / disponibles
+  // ressources stratégiques : accès (✓/✗) et détail mines / ventes / achats
   resBar(ci) {
-    const sup = resSupply(ci), used = resUsed(ci);
+    const sup = resSupply(ci), prod = resProduced(ci);
+    let sold = { iron: 0, coal: 0, oil: 0 }, bought = { iron: 0, coal: 0, oil: 0 };
+    for (const d of resDeals()) { if (d.from === ci) sold[d.res]++; if (d.to === ci) bought[d.res]++; }
     const box = h('div', { class: 'res-bar' });
     for (const [id, r] of Object.entries(RESOURCES)) {
-      const free = sup[id] - used[id];
-      box.append(h('span', { class: 'res' + (free <= 0 ? ' none' : ''), title: r.name }, r.icon + ' ', h('b', null, String(Math.max(0, free))), h('small', null, ` / ${sup[id]} ${r.name.toLowerCase()}`)));
+      const ok = sup[id] > 0;
+      const det = `${prod[id]} mine${prod[id] > 1 ? 's' : ''}` + (sold[id] ? ` · ${sold[id]} vendue${sold[id] > 1 ? 's' : ''}` : '') + (bought[id] ? ` · ${bought[id]} achetée${bought[id] > 1 ? 's' : ''}` : '');
+      box.append(h('span', { class: 'res' + (ok ? '' : ' none'), title: r.name }, r.icon + ' ', h('b', null, ok ? '✓' : '✗'), h('small', null, ` ${r.name.toLowerCase()} · ${det}`)));
     }
     return box;
   },
   citiesPanel() {
     const list = civCities(G.human);
     const body = h('div', { class: 'prod-list' });
-    body.append(h('h3', null, 'Ressources stratégiques (libres / total)'), this.resBar(G.human),
-      h('p', { class: 'dim' }, 'Une case de fer, de charbon ou de pétrole sur votre territoire compte quand elle porte une mine (ou une ville). Chaque unité ou bâtiment qui en a besoin en réserve une tant qu’il existe.'));
+    body.append(h('h3', null, 'Ressources stratégiques'), this.resBar(G.human),
+      h('p', { class: 'dim' }, 'Une case de fer, de charbon ou de pétrole sur votre territoire compte quand elle porte une mine (ou une ville). Une seule suffit pour construire autant d’unités ou de bâtiments que vous voulez (✓). Mais une ressource vendue ne vous sert plus : pour en profiter, gardez une mine de plus que ce que vous vendez.'));
     if (list.length) body.append(h('h3', null, 'Villes'));
     if (!list.length) body.append(h('p', { class: 'dim' }, 'Vous n’avez encore aucune ville. Fondez-en une avec vos colons (🏛️).'));
     let m;
@@ -1124,7 +1127,9 @@ const UI = {
   // boutons d'accord de 20 tours : vendre, acheter, troquer une ressource
   resTradeButtons(o, btns, close) {
     const H = G.human, me = G.civs[H];
-    const mine = resFree(H), theirs = resFree(o.idx), att = o.attitude[H] || 0;
+    // mine = ce que je peux vendre (mes mines non vendues) ; theirs = leur accès ; leurs surplus = leurs mines non vendues
+    const mine = resSellable(H), have = resFree(H), theirs = resFree(o.idx), theirSell = resSellable(o.idx), att = o.attitude[H] || 0;
+    const lose = id => have[id] <= 1 ? ' — vous n’en aurez plus' : '';
     const ok = (bonus = 0) => att > -25 && rand() < 0.55 + att / 150 + bonus;
     const done = (msg) => { o.attitude[H] = (o.attitude[H] || 0) + 3; close(); this.updateHud(); this.notify({ icon: '📜', title: 'Accord conclu', body: h('p', null, msg + ` (${DEAL_TURNS} tours)`), small: true }); };
     const refuse = (why) => { o.lastResTalk = G.turn; close(); this.notify({ icon: '😐', title: 'Refus', body: h('p', null, `${o.leader} : « ${why} »`), small: true }); };
@@ -1135,10 +1140,10 @@ const UI = {
         btns.append(h('button', { class: 'btn', onclick: () => {
           if (tired() || o.gold < r.price * 4 || !ok(0.25)) return refuse('Nous n’en avons pas l’usage pour le moment.');
           makeDeal(H, o.idx, id, r.price); done(`Vous fournissez ${r.icon} ${r.name} aux ${o.name} contre ${r.price} 🪙 par tour.`);
-        } }, `${r.icon} Vendre (+${r.price} 🪙/t)`));
+        } }, `${r.icon} Vendre (+${r.price} 🪙/t)${lose(id)}`));
       }
-      // acheter
-      const spare = theirs[id] - (resWanted(o.idx, id) ? 1 : 0);
+      // acheter : ils gardent une mine pour eux s'ils en ont l'usage
+      const spare = Math.min(theirSell[id], theirs[id] - (resWanted(o.idx, id) ? 1 : 0));
       if (spare > 0) {
         const price = r.price + 1;
         btns.append(h('button', { class: 'btn', disabled: me.gold < price, onclick: () => {
@@ -1152,7 +1157,7 @@ const UI = {
             if (tired() || !ok(0.3)) return refuse('Ce troc ne nous intéresse pas.');
             const a = makeDeal(o.idx, H, id, 0); makeDeal(H, o.idx, id2, 0, a.id);
             done(`Troc : vous recevez ${r.icon} ${r.name} contre ${r2.icon} ${r2.name}.`);
-          } }, `🔁 ${r2.icon} contre ${r.icon}`));
+          } }, `🔁 ${r2.icon} contre ${r.icon}${lose(id2)}`));
         }
       }
     }
@@ -1204,6 +1209,8 @@ const UI = {
       h('h3', null, 'Villes'), h('p', null, 'Chaque habitant exploite une case : 🌾 nourriture (croissance), ⚒️ production, 🪙 commerce (impôts, science, luxe). Les villes de plus de 8 habitants ont besoin d’un aqueduc. Trop de mécontents provoquent un désordre civil : construisez des temples, augmentez le luxe ou créez des artistes en retirant des travailleurs.'),
       h('h3', null, 'Colons et ouvriers'), h('p', null, 'Les colons fondent des villes (la ville doit avoir 2 habitants pour en former). Colons et ouvriers construisent routes (+commerce, déplacements), irrigation (+nourriture, près de l’eau ; partout par un canal avec la Construction, en deux fois plus de temps), mines (+production) et, avec l’Industrialisation, champs cultivés sur les cases irriguées (+50 % de nourriture).'),
       h('h3', null, 'Conquête'), h('p', null, 'Une ville prise peut être annexée (ses savants vous livrent une à trois technologies) ou rasée (pillage en or, une chance sur deux de découvrir une technologie).'),
+      h('h3', null, 'Ressources stratégiques'), h('p', null, 'Une mine de fer, de charbon ou de pétrole suffit pour construire autant d’unités et de bâtiments qui en demandent que vous voulez. Une ressource vendue ne vous sert plus : gardez une mine de plus que ce que vous vendez.'),
+      h('h3', null, 'Barbares'), h('p', null, 'Leur agressivité se règle en début de partie, de « Inexistants » à « Très agressifs ». Peu agressifs, ils campent et ne font que se défendre.'),
       h('h3', null, 'Combat'), h('p', null, 'L’attaque de l’assaillant affronte la défense du défenseur, modifiée par le terrain (collines ×1,5, montagnes ×2), la fortification (×1,5), les remparts (×3) et l’expérience (★ ×1,5). Hors des villes, si le défenseur perd, toute la pile est détruite.'),
       h('h3', null, 'Diplomatie'), h('p', null, 'À la rencontre, une paix s’installe : vos troupes ne peuvent pas entrer sur le territoire de l’autre. Les dirigeants changent d’avis selon votre puissance, vos cadeaux et vos frontières.'),
       h('h3', null, 'Gouvernements'), h('p', null, 'Le Despotisme pénalise les cases très productives. La Monarchie supprime cette pénalité. La République et la Démocratie augmentent fortement le commerce mais vos troupes à l’étranger mécontentent la population.'),
@@ -1216,7 +1223,7 @@ const UI = {
     ts.innerHTML = '';
     ts.classList.add('show');
     const meta = saveMeta('auto');
-    const st = { civ: 'gaul', size: 'normale', rivals: null, difficulty: 1, land: 'continents' };
+    const st = { civ: 'gaul', size: 'normale', rivals: null, difficulty: 1, land: 'continents', barbarians: 2 };
     const pane = h('div', { class: 't-pane' });
     const chips = (label, key, list) => h('div', { class: 'opt' }, h('h4', null, label), h('div', { class: 'chips' }, ...list.map(([v, l]) => h('button', { class: 'chip' + (st[key] === v ? ' on' : ''), onclick: e => { st[key] = v; e.target.parentNode.querySelectorAll('.chip').forEach(x => x.classList.remove('on')); e.target.classList.add('on'); SFX.unlock(); SFX.play('click'); } }, l))));
     const civGrid = h('div', { class: 'civ-grid' });
@@ -1230,8 +1237,9 @@ const UI = {
       chips('Terres', 'land', [['continents', 'Continents'], ['pangee', 'Pangée'], ['archipel', 'Archipels'], ['random', '🎲']]),
       chips('Rivaux', 'rivals', [[null, 'Auto'], [2, '2'], [3, '3'], [4, '4'], [5, '5'], [6, '6'], ['random', '🎲']]),
       chips('Difficulté', 'difficulty', DIFFICULTY.map((d, i) => [i, d.name])),
+      chips('Barbares', 'barbarians', [...BARB_LEVELS.map((b, i) => [i, b.name]), ['random', '🎲']]),
       h('button', { class: 'btn primary big', onclick: () => { SFX.unlock(); this.startNew(st); } }, 'Fonder une civilisation'),
-      h('button', { class: 'btn big surprise', onclick: () => { SFX.unlock(); this.startNew({ ...st, civ: 'random', size: 'random', land: 'random', rivals: 'random' }); } }, '🎲 Partie surprise (tout au hasard)'),
+      h('button', { class: 'btn big surprise', onclick: () => { SFX.unlock(); this.startNew({ ...st, civ: 'random', size: 'random', land: 'random', rivals: 'random', barbarians: 'random' }); } }, '🎲 Partie surprise (tout au hasard)'),
     );
     ts.append(h('div', { class: 't-inner' },
       h('div', { class: 't-brand' }, h('div', { class: 't-mark' }, '⌖'), h('h1', null, 'Millénaire'), h('p', null, 'Bâtissez un empire qui traverse les âges')),
@@ -1249,10 +1257,12 @@ const UI = {
     if (st.size === 'random') { st.size = pickOne(['petite', 'normale', 'grande']); drawn.push('monde'); }
     if (st.land === 'random') { st.land = pickOne(['continents', 'pangee', 'archipel']); drawn.push('terres'); }
     if (st.rivals === 'random') { const [lo, hi] = { petite: [2, 5], normale: [2, 6], grande: [3, 7] }[st.size]; st.rivals = lo + Math.floor(Math.random() * (hi - lo + 1)); drawn.push('rivaux'); }
+    // barbares au hasard : tirage gardé secret, on le découvre en jouant
+    if (st.barbarians === 'random') st.barbarians = Math.floor(Math.random() * BARB_LEVELS.length);
     $('title').classList.remove('show');
     $('loading').classList.add('show');
     setTimeout(() => {
-      newGame({ civ: st.civ, size: st.size, rivals: st.rivals ?? undefined, difficulty: st.difficulty, land: st.land });
+      newGame({ civ: st.civ, size: st.size, rivals: st.rivals ?? undefined, difficulty: st.difficulty, land: st.land, barbarians: st.barbarians });
       R.citySprites = {};
       $('loading').classList.remove('show');
       const s = civUnits(G.human)[0];

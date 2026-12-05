@@ -37,7 +37,8 @@ GitHub → dossier `millenaire-pwa/millenaire` → Add file → Upload files →
   2.1 vraies îles/continents, parties au hasard · 2.2 grandes îles de départ, Cartographie offerte en archipel, débarquement ·
   2.3 passagers qui suivent leur navire, numéro de version ·
   2.4 ville prise : annexer (1 à 3 technologies) ou raser (or + une chance sur deux d'une technologie) ; canal (Construction) ;
-  champs cultivés (Industrialisation, +50 % de nourriture) ; l'IA espace ses villes de 4 cases et limite leur nombre au seuil de bonheur.
+  champs cultivés (Industrialisation, +50 % de nourriture) ; l'IA espace ses villes de 4 cases et limite leur nombre au seuil de bonheur ·
+  2.5 ressources = accès (une mine suffit, une mine vendue ne sert plus chez soi) ; agressivité des barbares au choix.
 
 ## Architecture (`millenaire-pwa/millenaire/`)
 
@@ -65,7 +66,8 @@ Mouvements en tiers : `u.mv` = points × 3 ; route = 1, voie ferrée = 0 (plafon
 - **Anciennes sauvegardes** : toute nouvelle donnée de `G` doit tolérer son absence (ex. `G.deals || (G.deals = [])`).
 - **iPhone (PWA)** : hauteur en `100vh` en mode application ; la carte se redimensionne via `ResizeObserver`/`visualViewport` ; les fenêtres ne doivent pas faire défiler la page.
 - **Difficulté** : `aiBonus` > 1 et `aiScience` > 1 avantagent l'IA ; les niveaux faciles ont des valeurs < 1.
-- **Ressources** : `resFree` = production (cases minées ou sous une ville, sur son territoire) + accords − ce qui est déjà réservé. `canBuildUnit`/`canBuildBuilding` ont un paramètre `ignoreRes` pour afficher les objets « ressource manquante ».
+- **Ressources** (depuis 2.5) : `resFree` = accès = mines (cases minées ou sous une ville, sur son territoire) + achats − ventes ; ≥ 1 suffit pour construire sans limite (rien n'est réservé par unité). `resSellable` = mines − ventes (on ne revend pas un achat).
+- **Barbares** : niveau `G.opts.barb` (index de `BARB_LEVELS`, « Normaux » si absent) ; lire via `barbLevel()`. `canBuildUnit`/`canBuildBuilding` ont un paramètre `ignoreRes` pour afficher les objets « ressource manquante ».
 
 ## Tests
 

@@ -37,7 +37,7 @@ function newGame(opts) {
     turn: 1, diff: opts.difficulty ?? 2,
     civs: [], units: {}, cities: {}, wonders: {}, nextId: 1,
     log: [], over: null, human: 0, spaceRace: null,
-    opts: { size: opts.size, land: opts.land, rivals },
+    opts: { size: opts.size, land: opts.land, rivals, barb: clamp(opts.barbarians ?? 2, 0, BARB_LEVELS.length - 1) },
   };
   const playerCiv = CIVS.find(c => c.id === opts.civ) || CIVS[0];
   const others = shuffle(CIVS.filter(c => c !== playerCiv)).slice(0, rivals);
@@ -259,7 +259,8 @@ function canBuildUnit(ci, type, city, ignoreRes = false) {
 }
 // ---------------------------------------------------------------------------
 // Ressources stratégiques : une case de fer, charbon ou pétrole exploitée (mine, ou centre de ville)
-// sur votre territoire fournit 1 unité. Chaque unité ou bâtiment qui en a besoin en réserve 1 tant qu'il existe.
+// sur votre territoire fournit 1 accès. Un seul accès suffit pour construire autant d'unités ou de bâtiments
+// qu'on veut ; mais un accès vendu à une autre nation ne sert plus chez soi (il faut une mine de plus que ce qu'on vend).
 // ---------------------------------------------------------------------------
 function tileResource(tile) {
   const t = G.tiles[tile]; if (t.sp < 0) return null;
@@ -297,9 +298,12 @@ function resUsed(ci) {
   for (const c of civCities(ci)) for (const b of c.buildings) { const r = BUILD[b] && BUILD[b].res; if (r) out[r]++; }
   return out;
 }
-function resFree(ci) {
-  const s = resSupply(ci), u = resUsed(ci), out = {};
-  for (const r in RESOURCES) out[r] = s[r] - u[r];
+// accès disponibles chez soi : mines + achats − ventes (≥ 1 : on peut construire sans limite)
+function resFree(ci) { return resSupply(ci); }
+// ce qu'on peut encore vendre : ses propres mines moins ce qui est déjà vendu (on ne revend pas un achat)
+function resSellable(ci) {
+  const out = resProduced(ci);
+  for (const d of resDeals()) if (d.from === ci) out[d.res]--;
   return out;
 }
 function hasResourceFor(ci, p) { const r = prodResource(p); return !r || resFree(ci)[r] > 0; }
@@ -323,6 +327,8 @@ function processDeals() {
     if (!a.alive || !b.alive) { cancelDeal(d, 'gone'); continue; }
     if (atWar(d.from, d.to)) { cancelDeal(d, 'war'); continue; }
     if (G.turn >= d.until) { cancelDeal(d, 'expired'); continue; }
+    // le vendeur a perdu la mine qui alimentait l'accord
+    if (resSellable(d.from)[d.res] < 0) { cancelDeal(d, 'lost'); continue; }
     if (d.gpt) {
       if (b.gold < d.gpt) { cancelDeal(d, 'unpaid'); continue; }
       b.gold -= d.gpt; a.gold += d.gpt;
@@ -533,7 +539,7 @@ function enterHut(u) {
     const types = ['horsemen', 'archers', 'legion', 'warriors'].filter(t => !UNIT[t].tech || true);
     const t = pick(types); createUnit(ci, t, u.tile, 0, false); msg = `Une tribu amicale se joint à vous : ${UNIT[t].name}.`;
   }
-  else if (r < 0.82 && G.turn > 25 && !civCities(ci).some(c => MAP.dist(c.tile, u.tile) <= 4)) {
+  else if (r < 0.82 && G.turn > 25 && barbLevel().every && !civCities(ci).some(c => MAP.dist(c.tile, u.tile) <= 4)) {
     const spots = MAP.neighbors(u.tile).filter(j => isLand(j) && !unitsAt(j).length && !cityAt(j));
     let n = 0; for (const s of spots.slice(0, 2 + randInt(2))) { createUnit(G.barb, G.turn > 120 ? 'musketeers' : 'legion', s); n++; }
     msg = n ? 'Des barbares surgissent des ruines !' : 'Les ruines sont désertes.';
@@ -1328,9 +1334,12 @@ function checkVictory() {
   }
 }
 
+// Barbares : niveau d'agressivité de la partie (« Normaux » pour les anciennes sauvegardes)
+function barbLevel() { return BARB_LEVELS[(G.opts && G.opts.barb) ?? 2] || BARB_LEVELS[2]; }
 // Barbares : apparitions périodiques
 function spawnBarbarians() {
-  if (G.turn < 40 || G.turn % 18 !== 0) return;
+  const lvl = barbLevel();
+  if (!lvl.every || G.turn < lvl.start || G.turn % lvl.every !== 0) return;
   const majors = G.civs.filter(c => c.alive && !c.barbarian);
   const target = pick(majors); if (!target) return;
   const cs = civCities(target.idx); if (!cs.length) return;
@@ -1341,7 +1350,7 @@ function spawnBarbarians() {
   const spot = pick(ring);
   const era = target.techs.length;
   const type = era > 40 ? 'riflemen' : era > 28 ? 'musketeers' : era > 14 ? 'knights' : era > 6 ? 'legion' : 'horsemen';
-  const n = 2 + Math.min(3, Math.floor(G.turn / 80));
+  const n = 2 + lvl.extra + Math.min(3, Math.floor(G.turn / 80));
   for (let k = 0; k < n; k++) createUnit(G.barb, k === 0 && era > 10 ? 'catapult' : type, spot, 0, chance(0.3));
   EV.emit('barbarians', target.idx, spot);
 }

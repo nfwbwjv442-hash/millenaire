@@ -1,6 +1,6 @@
 'use strict';
 // Version du jeu : affichée sur l'écran titre, reprise dans le nom du cache (sw.js) et du zip de mise à jour
-const GAME_VERSION = '2.4';
+const GAME_VERSION = '2.5';
 // ============================================================================
 //  MILLÉNAIRE — données de règles
 // ============================================================================
@@ -263,6 +263,18 @@ const CIVS = [
     cities: ['Karakorum', 'Khanbaliq', 'Sarai', 'Almaliq', 'Beshbalik', 'Kharkhorin', 'Avarga', 'Choibalsan', 'Hovd', 'Uliastai', 'Tsetserleg', 'Darkhan', 'Erdenet', 'Baruun', 'Zuunmod', 'Mörön'] },
 ];
 const BARBARIAN = { id: 'barb', name: 'Barbares', adj: 'barbare', leader: 'Chef de guerre', color: '#3a2a22', color2: '#c9a68a', cities: [] };
+
+// Agressivité des barbares (choisie en début de partie) :
+// start/every = premier tour et intervalle des invasions (0 = jamais), extra = guerriers en plus par invasion,
+// odds = chance de victoire minimale pour attaquer une unité voisine, siege = idem pour attaquer leur cible,
+// range = distance de recherche d'une ville à attaquer, passive = ne font que se défendre.
+const BARB_LEVELS = [
+  { name: 'Inexistants',    start: 0,  every: 0,  extra: 0, odds: 1,    siege: 1,    range: 0,  passive: true },
+  { name: 'Peu agressifs',  start: 50, every: 24, extra: 0, odds: 1,    siege: 1,    range: 0,  passive: true },
+  { name: 'Normaux',        start: 40, every: 18, extra: 0, odds: 0.3,  siege: 0.25, range: 10, passive: false },
+  { name: 'Agressifs',      start: 30, every: 13, extra: 1, odds: 0.22, siege: 0.18, range: 13, passive: false },
+  { name: 'Très agressifs', start: 20, every: 9,  extra: 2, odds: 0.15, siege: 0.1,  range: 16, passive: false },
+];
 
 const DIFFICULTY = [
   { name: 'Chef',        content: 6, aiBonus: 0.75, aiScience: 0.8 },

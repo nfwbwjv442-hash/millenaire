@@ -481,6 +481,8 @@ function nearestOwnCity(ci, tile) {
 async function aiMilitary(u) {
   const def = UNIT[u.type], ci = u.owner, civ = G.civs[ci];
   const here = cityAt(u.tile);
+  // barbares peu agressifs : ils campent et ne font que se défendre
+  if (civ.barbarian && barbLevel().passive) { u.fort = 1; u.mv = 0; return; }
   // 1) garnison : rester si la ville manque de défenseurs
   if (here && here.owner === ci && !civ.barbarian) {
     const defs = cityDefenders(here).sort((a, b) => UNIT[b.type].d - UNIT[a.type].d);
@@ -500,7 +502,7 @@ async function aiMilitary(u) {
     u.fort = 1; u.mv = 0; return;
   }
   // 3) attaque opportuniste
-  if (await aiOpportunisticAttack(u, civ.barbarian ? 0.3 : 0.55 - civ.aggression * 0.15)) return;
+  if (await aiOpportunisticAttack(u, civ.barbarian ? barbLevel().odds : 0.55 - civ.aggression * 0.15)) return;
   if (!G.units[u.id] || u.mv <= 0) return;
   // 4) ville sans défenseur proche ? y aller
   const undefended = civCities(ci).find(c => cityDefenders(c).length === 0 && MAP.dist(c.tile, u.tile) <= 8);
@@ -518,7 +520,7 @@ async function aiMilitary(u) {
       if (G.units[u.id] && u.mv > 0 && MAP.dist(u.tile, target) === 1) {
         const en = enemyAt(ci, target);
         if (en && en.units.length === 0 && en.city) stepUnit(u, target);
-        else if (en && winChance(u, target) > (civ.barbarian ? 0.25 : 0.45)) { stepUnit(u, target); await animWait(); }
+        else if (en && winChance(u, target) > (civ.barbarian ? barbLevel().siege : 0.45)) { stepUnit(u, target); await animWait(); }
         else { u.fort = 1; }
       }
       return;
@@ -563,7 +565,7 @@ function aiWarTarget(u) {
   const def = UNIT[u.type];
   if (def.a < 1) return -1;
   let best = -1, bs = -1e9;
-  const range = civ.barbarian ? 10 : 14;
+  const range = civ.barbarian ? barbLevel().range : 14;
   for (const c of Object.values(G.cities)) {
     if (c.owner === ci || !atWar(ci, c.owner)) continue;
     if (!civ.known[c.tile]) continue;
