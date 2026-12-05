@@ -105,7 +105,7 @@ function serialize() {
   delete o._ugrid; delete o._cgrid; delete o._owner; delete o._vis; delete o._visDirty;
   o.civs = G.civs.map(c => ({ ...c, known: b64enc(c.known) }));
   const keys = Object.keys(TERRAIN);
-  o.tiles = G.tiles.map(t => [keys.indexOf(t.t), t.sp, t.river, t.riverTo, t.road, t.irr, t.mine, t.hut, t.rail || 0]);
+  o.tiles = G.tiles.map(t => [keys.indexOf(t.t), t.sp, t.river, t.riverTo, t.road, t.irr, t.mine, t.hut, t.rail || 0, t.farm || 0]);
   o.tilesPacked = 1;
   return JSON.stringify(o);
 }
@@ -113,7 +113,7 @@ function deserialize(s) {
   const o = JSON.parse(s);
   if (o.tilesPacked) {
     const keys = Object.keys(TERRAIN);
-    o.tiles = o.tiles.map(a => ({ t: keys[a[0]], sp: a[1], river: a[2], riverTo: a[3], road: a[4], irr: a[5], mine: a[6], hut: a[7], rail: a[8] || 0 }));
+    o.tiles = o.tiles.map(a => ({ t: keys[a[0]], sp: a[1], river: a[2], riverTo: a[3], road: a[4], irr: a[5], mine: a[6], hut: a[7], rail: a[8] || 0, farm: a[9] || 0 }));
     delete o.tilesPacked;
   }
   G = o;
@@ -712,6 +712,8 @@ function tileYield(tile, c, ci) {
     if (def.irr) f += def.irr;
   }
   if (t.mine && def.mine) s += def.mine;
+  // champs cultivés (ère industrielle) : +50 % de nourriture sur une case irriguée
+  if (t.farm && def.irr && (t.irr || isCenter)) f += Math.ceil(f / 2);
   if (t.rail && s > 0) s += Math.ceil(s / 2); // voie ferrée : +50 % de production
   if (isCenter && s === 0) s = 1;
   if (c) {
@@ -920,25 +922,91 @@ function captureCity(c, ci) {
   const name = c.name;
   // unités soutenues par la ville : dissoutes
   for (const u of supportedUnits(c)) { if (u.owner === old) { const other = civCities(old).find(x => x.id !== c.id); if (other) u.home = other.id; else u.home = 0; } }
+  const tile = c.tile;
   if (c.size <= 1 || civ.barbarian && c.size <= 2) {
+    // ville trop petite pour être gardée : rasée d'office, avec le butin du pillage
+    const spoils = civ.barbarian ? { gold: 0, techs: [] } : razeSpoils(c, ci, old);
     destroyCity(c);
-    EV.emit('cityCaptured', { name, from: old, to: ci, destroyed: true, loot, tile: c.tile });
+    EV.emit('cityCaptured', { name, from: old, to: ci, destroyed: true, forced: true, loot, spoils, tile });
     checkElimination(old);
     return;
   }
+  // savoir conservé dans la ville : une technologie, plus une si la ville est grande, plus une si elle a une bibliothèque ou une université
+  const learned = c.buildings.includes('library') || c.buildings.includes('university');
+  const techN = Math.min(3, 1 + (c.size >= 5 ? 1 : 0) + (learned ? 1 : 0));
   c.size--;
   c.owner = ci; c.manual = false; c.specialists = 0; c.disorder = 0;
   c.buildings = c.buildings.filter(b => BUILD[b].wonder || (b !== 'palace' && b !== 'courthouse' && rand() > 0.34));
   if (oldCiv.capital === c.id) { oldCiv.capital = 0; const nc = civCities(old)[0]; if (nc) { nc.buildings.push('palace'); oldCiv.capital = nc.id; } }
   c.shields = 0; c.prod = { kind: 'unit', id: bestUnitFor(ci, 'def', c) };
-  // vol de technologie
-  let stolen = null;
-  if (!civ.barbarian) { const t = oldCiv.techs.filter(x => !civ.techs.includes(x)); if (t.length) { stolen = pick(t); grantTech(ci, stolen, 'conquête'); } }
+  c.capture = { from: old, techN: civ.barbarian ? 0 : techN }; // choix en attente : annexer ou raser
   autoAssign(c);
   computeTerritory(); markVisDirty();
-  revealAround(ci, c.tile, 2);
-  EV.emit('cityCaptured', { name, from: old, to: ci, destroyed: false, loot, stolen, city: c, tile: c.tile });
+  revealAround(ci, tile, 2);
+  if (civ.human) {
+    // le joueur choisit dans une fenêtre (UI) ; à défaut, la ville est annexée à la fin du tour
+    EV.emit('cityCaptured', { name, from: old, to: ci, destroyed: false, choice: true, loot, city: c, tile, preview: capturePreview(c) });
+  } else {
+    const mode = aiCaptureChoice(c, ci);
+    const res = resolveCapture(c, mode);
+    EV.emit('cityCaptured', { name, from: old, to: ci, destroyed: mode === 'raze', loot, spoils: res, city: c, tile });
+  }
   checkElimination(old);
+}
+// Technologies de l'ancien propriétaire que le vainqueur ne connaît pas encore
+function captureTechPool(ci, from) {
+  const civ = G.civs[ci], o = G.civs[from];
+  if (!o || civ.barbarian || o.barbarian) return [];
+  return shuffle(o.techs.filter(x => !civ.techs.includes(x)));
+}
+// Or tiré du pillage : 10 par habitant + le quart de la valeur des bâtiments (hors merveilles)
+function razeGold(c) {
+  let v = c.size * 10;
+  for (const b of c.buildings) { const bd = BUILD[b]; if (bd && !bd.wonder && b !== 'palace') v += Math.floor(bd.cost / 4); }
+  return v;
+}
+function razeSpoils(c, ci, from) {
+  const gold = razeGold(c); G.civs[ci].gold += gold;
+  const pool = captureTechPool(ci, from);
+  const techs = pool.length && rand() < 0.5 ? [pool[0]] : [];
+  for (const t of techs) grantTech(ci, t, 'pillage');
+  return { gold, techs };
+}
+// Ce que rapporterait chaque choix (pour la fenêtre du joueur)
+function capturePreview(c) {
+  const cap = c.capture || {};
+  const pool = captureTechPool(c.owner, cap.from);
+  return { annexTechs: Math.min(pool.length, cap.techN || 0), razeGold: razeGold(c), razeTech: pool.length > 0, wonders: Object.keys(G.wonders).filter(w => G.wonders[w] === c.id).length };
+}
+// Applique le choix : 'annex' (on garde la ville et ses savants) ou 'raze' (or + une chance sur deux de découvrir une technologie)
+function resolveCapture(c, mode) {
+  const cap = c.capture; if (!cap) return null;
+  delete c.capture;
+  const ci = c.owner;
+  if (mode === 'raze') {
+    const res = razeSpoils(c, ci, cap.from);
+    destroyCity(c);
+    return { mode, ...res };
+  }
+  const techs = captureTechPool(ci, cap.from).slice(0, cap.techN || 0);
+  for (const t of techs) grantTech(ci, t, 'conquête');
+  return { mode: 'annex', gold: 0, techs };
+}
+// IA : garde les villes utiles, rase les petites villes en terre lointaine (surtout si elle est belliqueuse)
+function aiCaptureChoice(c, ci) {
+  const civ = G.civs[ci];
+  if (civ.barbarian) return 'annex';
+  const own = civCities(ci).filter(x => x.id !== c.id);
+  const far = !own.length ? false : Math.min(...own.map(x => MAP.dist(x.tile, c.tile))) > 8;
+  if (c.size <= 2 && far && rand() < 0.3 + (civ.aggression || 0) * 0.4) return 'raze';
+  return 'annex';
+}
+// Prises restées sans réponse (fenêtre fermée, partie rechargée) : annexion
+function settlePendingCaptures(ci) {
+  for (const c of civCities(ci)) if (c.capture) {
+    const res = resolveCapture(c, 'annex');
+    EV.emit('captureResolved', { city: c, res });
+  }
 }
 function destroyCity(c) {
   G._cgrid[c.tile] = 0;
@@ -1016,7 +1084,10 @@ function workOptions(u) {
   if (t.t === 'ocean') return out;
   if (!t.road && WORK_TIME.road[t.t]) out.push('road');
   if (t.road && !t.rail && WORK_TIME.rail[t.t] && civ.techs.includes('railroad') && !cityAt(u.tile) && resSupply(u.owner).coal > 0) out.push('rail');
-  if (!t.irr && WORK_TIME.irr[t.t] && !cityAt(u.tile) && hasWaterAccess(u.tile)) out.push('irr');
+  // irrigation : près de l'eau, ou partout par un canal une fois la Construction connue
+  if (!t.irr && WORK_TIME.irr[t.t] && !cityAt(u.tile) && (hasWaterAccess(u.tile) || civ.techs.includes(CANAL_TECH))) out.push('irr');
+  // champs cultivés : retour des ouvriers sur une case déjà irriguée (ou une ville), à l'ère industrielle
+  if (!t.farm && WORK_TIME.farm[t.t] && (t.irr || cityAt(u.tile)) && civ.techs.includes(FARM_TECH)) out.push('farm');
   if (!t.mine && WORK_TIME.mine[t.t] && !cityAt(u.tile)) out.push('mine');
   if (WORK_TIME.clear[t.t] && !cityAt(u.tile)) out.push('clear');
   return out;
@@ -1026,8 +1097,10 @@ function hasWaterAccess(tile) {
   for (const d of [1, 3, 5, 7]) { const n = MAP.neighbor(tile, d); if (n < 0) continue; const tn = G.tiles[n]; if (tn.t === 'ocean' || tn.river || tn.irr || (cityAt(n) && false)) return true; }
   return false;
 }
-function workTime(kind, ter, tile, ci) {
+function workTime(kind, ter, tile, ci, idx) {
   let n = (WORK_TIME[kind] && WORK_TIME[kind][ter]) || 99;
+  // canal : irriguer loin de l'eau prend deux fois plus de temps
+  if (kind === 'irr' && idx != null && !hasWaterAccess(idx)) n *= 2;
   // une route sur une rivière demande un pont : deux fois plus long sans la technologie Ponts
   if (kind === 'road' && tile && tile.river && ci != null && !G.civs[ci].techs.includes('bridges')) n *= 2;
   return n;
@@ -1037,7 +1110,7 @@ function startWork(u, kind) {
 }
 function progressWork(u) {
   const t = G.tiles[u.tile];
-  const need = workTime(u.work.kind, t.t, t, u.owner);
+  const need = workTime(u.work.kind, t.t, t, u.owner, u.tile);
   // les ouvriers vétérans ou multiples accélèrent : on additionne les ouvriers sur la case
   u.work.prog += 1;
   const helpers = unitsAt(u.tile).filter(x => x !== u && x.owner === u.owner && x.work && x.work.kind === u.work.kind);
@@ -1047,8 +1120,9 @@ function progressWork(u) {
     if (k === 'road') t.road = 1;
     else if (k === 'rail') t.rail = 1;
     else if (k === 'irr') { t.irr = 1; t.mine = 0; }
-    else if (k === 'mine') { t.mine = 1; t.irr = 0; }
-    else if (k === 'clear') { t.t = t.t === 'forest' ? 'plains' : 'grass'; t.sp = -1; t.irr = 0; t.mine = 0; }
+    else if (k === 'farm') t.farm = 1;
+    else if (k === 'mine') { t.mine = 1; t.irr = 0; t.farm = 0; }
+    else if (k === 'clear') { t.t = t.t === 'forest' ? 'plains' : 'grass'; t.sp = -1; t.irr = 0; t.mine = 0; t.farm = 0; }
     for (const h of [u, ...helpers]) { h.work = null; }
     EV.emit('workDone', u.tile, k, u.owner);
     return true;
@@ -1275,6 +1349,7 @@ function spawnBarbarians() {
 // Tour complet après la fin du tour du joueur
 async function runEndTurn() {
   const human = G.human;
+  settlePendingCaptures(human);
   // IA
   for (const civ of G.civs) {
     if (civ.idx === human || !civ.alive) continue;

@@ -35,7 +35,9 @@ GitHub → dossier `millenaire-pwa/millenaire` → Add file → Upload files →
 - +0.1 par livraison (2.3 → 2.4…), +1.0 pour une très grosse nouveauté.
 - Historique : 1.0 origine · 2.0 voie ferrée, ressources, amélioration d'unités, icônes, bouton Annuler, science de l'IA ·
   2.1 vraies îles/continents, parties au hasard · 2.2 grandes îles de départ, Cartographie offerte en archipel, débarquement ·
-  2.3 passagers qui suivent leur navire, numéro de version.
+  2.3 passagers qui suivent leur navire, numéro de version ·
+  2.4 ville prise : annexer (1 à 3 technologies) ou raser (or + une chance sur deux d'une technologie) ; canal (Construction) ;
+  champs cultivés (Industrialisation, +50 % de nourriture) ; l'IA espace ses villes de 4 cases et limite leur nombre au seuil de bonheur.
 
 ## Architecture (`millenaire-pwa/millenaire/`)
 
@@ -58,7 +60,8 @@ Mouvements en tiers : `u.mv` = points × 3 ; route = 1, voie ferrée = 0 (plafon
 
 - **Navires** : `moveUnitTo` doit relever la cargaison (`cargoOf`) **avant** de déplacer le navire, sinon les passagers restent invisibles sur l'ancienne case. `deserialize` répare les vieilles sauvegardes.
 - **Fenêtres** : dans `UI.modal`, seule une `action` qui renvoie `false` garde la fenêtre ouverte ; un bouton `value: false` (Annuler) doit la fermer.
-- **Sauvegarde** : une nouvelle propriété de case doit être ajoutée à la fois dans `serialize` et `deserialize` (tableau compacté) avec une valeur par défaut pour les anciennes parties (ex. `rail: a[8] || 0`).
+- **Sauvegarde** : une nouvelle propriété de case doit être ajoutée à la fois dans `serialize` et `deserialize` (tableau compacté) avec une valeur par défaut pour les anciennes parties (ex. `rail: a[8] || 0`, `farm: a[9] || 0`).
+- **Prise de ville** : `captureCity` laisse `c.capture` en attente pour le joueur (fenêtre Annexer/Raser) ; `settlePendingCaptures` annexe d'office en fin de tour si le choix n'a pas été fait.
 - **Anciennes sauvegardes** : toute nouvelle donnée de `G` doit tolérer son absence (ex. `G.deals || (G.deals = [])`).
 - **iPhone (PWA)** : hauteur en `100vh` en mode application ; la carte se redimensionne via `ResizeObserver`/`visualViewport` ; les fenêtres ne doivent pas faire défiler la page.
 - **Difficulté** : `aiBonus` > 1 et `aiScience` > 1 avantagent l'IA ; les niveaux faciles ont des valeurs < 1.

@@ -459,6 +459,11 @@ const R = {
         x.strokeStyle = 'rgba(90,170,230,.85)'; x.lineWidth = 1 * z;
         for (let k = -1; k <= 1; k++) { x.beginPath(); x.moveTo(sx - 10 * z + k * 6 * z, sy - 3 * z + k * 3 * z); x.lineTo(sx + 2 * z + k * 6 * z, sy + 3 * z + k * 3 * z); x.stroke(); }
       }
+      if (t.farm && !cityAt(i)) {
+        // champs cultivés : sillons dorés croisant les canaux
+        x.strokeStyle = 'rgba(214,176,64,.9)'; x.lineWidth = 1.1 * z;
+        for (let k = -1; k <= 1; k++) { x.beginPath(); x.moveTo(sx + 10 * z + k * 6 * z, sy - 3 * z - k * 3 * z); x.lineTo(sx - 2 * z + k * 6 * z, sy + 3 * z - k * 3 * z); x.stroke(); }
+      }
       if (t.mine) {
         x.fillStyle = '#3a3026'; x.beginPath(); x.moveTo(sx - 6 * z, sy + 5 * z); x.lineTo(sx, sy - 2 * z); x.lineTo(sx + 6 * z, sy + 5 * z); x.closePath(); x.fill();
         x.fillStyle = '#111'; x.beginPath(); x.arc(sx, sy + 3.5 * z, 2 * z, Math.PI, 0); x.fill();
@@ -710,7 +715,7 @@ const R = {
     if (u.vet) { x.fillStyle = '#ffd34d'; x.font = `700 ${9 * z}px -apple-system,system-ui,sans-serif`; x.textAlign = 'center'; x.fillText('★', bx + s + 1 * z, top + s * 0.95); }
     // statut
     let st = '';
-    if (u.fort) st = 'F'; else if (u.sentry) st = 'S'; else if (u.work) st = { road: 'R', rail: 'V', irr: 'I', mine: 'M', clear: 'D' }[u.work.kind]; else if (u.order && u.order.type === 'goto') st = '→'; else if (u.order && u.order.type === 'explore') st = 'X'; else if (u.order && u.order.type === 'autowork') st = 'A';
+    if (u.fort) st = 'F'; else if (u.sentry) st = 'S'; else if (u.work) st = { road: 'R', rail: 'V', irr: 'I', farm: 'C', mine: 'M', clear: 'D' }[u.work.kind]; else if (u.order && u.order.type === 'goto') st = '→'; else if (u.order && u.order.type === 'explore') st = 'X'; else if (u.order && u.order.type === 'autowork') st = 'A';
     if (st) {
       x.fillStyle = 'rgba(10,12,18,.85)'; this.rrect(x, sx - 6 * z, top + s * 0.98, 12 * z, 9 * z, 2 * z); x.fill();
       x.fillStyle = '#ffe9a8'; x.font = `700 ${7.5 * z}px -apple-system,system-ui,sans-serif`; x.textAlign = 'center'; x.textBaseline = 'middle';

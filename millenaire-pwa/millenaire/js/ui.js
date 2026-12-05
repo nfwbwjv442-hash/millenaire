@@ -103,7 +103,7 @@ const UI = {
       h('div', { class: 'u-info' },
         h('b', null, d.name, u.vet ? h('span', { class: 'vet' }, ' ★ vétéran') : ''),
         h('small', null, `⚔ ${d.a}  🛡 ${d.d}  👣 ${mvTxt}  ❤ ${u.hp}/${d.hp}`),
-        h('small', { class: 'dim' }, TERRAIN[t.t].name + (t.river ? ', rivière' : '') + (t.rail ? ', voie ferrée' : t.road ? ', route' : '') + (home ? ' · ' + home.name : '') + (u.work ? ` · travaux ${u.work.prog}/${workTime(u.work.kind, t.t, t, u.owner)}` : ''))),
+        h('small', { class: 'dim' }, TERRAIN[t.t].name + (t.river ? ', rivière' : '') + (t.rail ? ', voie ferrée' : t.road ? ', route' : '') + (home ? ' · ' + home.name : '') + (u.work ? ` · travaux ${u.work.prog}/${workTime(u.work.kind, t.t, t, u.owner, u.tile)}` : ''))),
     ));
     const acts = h('div', { class: 'actions' });
     for (const a of this.unitActions(u)) {
@@ -121,8 +121,8 @@ const UI = {
     }
     if (canFoundCity(u)) out.push({ icon: '🏛️', label: 'Fonder', primary: true, fn: () => this.foundCityUI(u) });
     for (const k of workOptions(u)) {
-      const lab = { road: ['🛤️', 'Route'], rail: ['🚂', 'Voie ferrée'], irr: ['💧', 'Irriguer'], mine: ['⛏️', 'Mine'], clear: ['🪓', TERRAIN[G.tiles[u.tile].t].name === 'Forêt' ? 'Défricher' : 'Assécher'] }[k];
-      out.push({ icon: lab[0], label: `${lab[1]} (${workTime(k, G.tiles[u.tile].t, G.tiles[u.tile], u.owner)})`, fn: () => { startWork(u, k); this.afterAction(u); } });
+      const lab = { road: ['🛤️', 'Route'], rail: ['🚂', 'Voie ferrée'], irr: ['💧', hasWaterAccess(u.tile) ? 'Irriguer' : 'Canal'], farm: ['🌾', 'Champs'], mine: ['⛏️', 'Mine'], clear: ['🪓', TERRAIN[G.tiles[u.tile].t].name === 'Forêt' ? 'Défricher' : 'Assécher'] }[k];
+      out.push({ icon: lab[0], label: `${lab[1]} (${workTime(k, G.tiles[u.tile].t, G.tiles[u.tile], u.owner, u.tile)})`, fn: () => { startWork(u, k); this.afterAction(u); } });
     }
     const here = cityAt(u.tile);
     if (d.flags.has('settle') && here && here.owner === u.owner && here.size < sizeCap(here)) out.push({ icon: '🏘️', label: 'Rejoindre', fn: () => { here.size++; autoAssign(here); killUnit(u, 'join'); this.toast(`Les colons rejoignent ${here.name} (+1 habitant).`, '🏘️', here.tile); this.selectUnit(this.nextUnit()); this.updateHud(); } });
@@ -422,7 +422,7 @@ const UI = {
     const feats = [];
     if (t.sp >= 0) feats.push(def.sp[t.sp].icon + ' ' + def.sp[t.sp].name);
     if (t.river) feats.push('〰️ Rivière');
-    if (t.rail) feats.push('🚂 Voie ferrée'); else if (t.road) feats.push('🛤️ Route'); if (t.irr) feats.push('💧 Irrigation'); if (t.mine) feats.push('⛏️ Mine');
+    if (t.rail) feats.push('🚂 Voie ferrée'); else if (t.road) feats.push('🛤️ Route'); if (t.irr) feats.push('💧 Irrigation'); if (t.farm) feats.push('🌾 Champs cultivés'); if (t.mine) feats.push('⛏️ Mine');
     if (t.hut) feats.push('🛖 Ruines inexplorées');
     { const r = tileResource(tile); if (r) feats.push(`Ressource stratégique : ${RESOURCES[r].icon} ${RESOURCES[r].name}` + (t.mine || cityAt(tile) ? ' (exploitée)' : ' — à exploiter par une mine')); }
     if (feats.length) lines.push(h('p', null, feats.join(' · ')));
@@ -554,6 +554,13 @@ const UI = {
     Promise.resolve(f()).finally(() => { this.pumping = false; setTimeout(() => this.pump(), 60); });
   },
   notify(opts) { this.queue.push(() => this.modal(opts)); this.pump(); },
+  // Résultat du choix après la prise d'une ville (les technologies ont leur propre annonce)
+  showCaptureResult(name, res) {
+    if (!res) return;
+    if (res.mode === 'raze') { SFX.play('attack'); this.toast(`${name} est rasée : ${res.gold} 🪙 pillés` + (res.techs.length ? '' : ', aucune découverte.'), '🔥'); }
+    else this.toast(`${name} est annexée` + (res.techs.length ? ` : ${res.techs.length} technologie${res.techs.length > 1 ? 's' : ''} acquise${res.techs.length > 1 ? 's' : ''}.` : '.'), '🏛️');
+    R.citySprites = {}; R.dirty = true; R.miniDirty = true; this.updateHud();
+  },
   toast(text, icon = 'ℹ️', tile = null, ms = 3200) {
     const box = $('toasts');
     for (const old of box.children) if (old.dataset.text === text) old.remove();
@@ -601,17 +608,38 @@ const UI = {
     });
     EV.on('cityCaptured', e => {
       const H = G.human;
-      if (e.to === H) {
+      if (e.to === H && e.choice) {
         SFX.play('win');
+        const c = e.city, pv = e.preview || {};
+        const nT = n => n ? `${n} technologie${n > 1 ? 's' : ''}` : 'aucune technologie (rien de neuf à apprendre)';
+        this.queue.push(() => {
+          if (!c.capture || !G.cities[c.id]) return; // déjà réglé (fin de tour)
+          R.centerOn(c.tile);
+          return this.modal({ icon: '🏴', title: `${e.name} est prise !`, body: h('div', null,
+            h('p', null, `Vos troupes ont pris ${e.name} aux ${G.civs[e.from].name}.` + (e.loot ? ` Butin du trésor : ${e.loot} 🪙.` : '')),
+            h('p', null, h('b', null, 'Annexer : '), `vous gardez la ville (${c.size} hab.) et ses savants vous livrent ${nT(pv.annexTechs)}.`),
+            h('p', null, h('b', null, 'Raser : '), `la ville disparaît, pillage de ${pv.razeGold} 🪙` + (pv.razeTech ? ', et une chance sur deux de découvrir une technologie.' : '.')
+              + (pv.wonders ? ' Ses merveilles seront perdues.' : ''))),
+            buttons: [
+              { label: '🔥 Raser', danger: true, action: () => this.showCaptureResult(e.name, resolveCapture(c, 'raze')) },
+              { label: '🏛️ Annexer', primary: true, action: () => this.showCaptureResult(e.name, resolveCapture(c, 'annex')) },
+            ] });
+        });
+        this.pump();
+      } else if (e.to === H) {
+        SFX.play('win');
+        const sp = e.spoils || {};
         this.notify({ icon: '🏴', title: e.destroyed ? `${e.name} est rasée` : `${e.name} est à vous !`, body: h('div', null,
           h('p', null, e.destroyed ? 'La ville, trop petite, a été détruite.' : `Vos troupes ont pris ${e.name} aux ${G.civs[e.from].name}.`),
-          e.loot ? h('p', null, `Butin : ${e.loot} 🪙`) : null, e.stolen ? h('p', null, `Vos savants découvrent : ${TECH[e.stolen].name}`) : null) });
+          e.loot ? h('p', null, `Butin : ${e.loot} 🪙`) : null, sp.gold ? h('p', null, `Pillage : ${sp.gold} 🪙`) : null,
+          (sp.techs || []).length ? h('p', null, `Vos savants découvrent : ${sp.techs.map(t => TECH[t].name).join(', ')}`) : null) });
       } else if (e.from === H) {
         SFX.play('lose');
         this.notify({ icon: '🔥', title: `${e.name} est tombée`, body: h('p', null, `Les ${G.civs[e.to].name} ont ${e.destroyed ? 'détruit' : 'pris'} ${e.name}.` + (e.loot ? ` Ils ont pillé ${e.loot} 🪙.` : '')) });
       } else if (G.civs[H].known[e.tile]) this.toast(`Les ${G.civs[e.to].name} ont pris ${e.name} aux ${G.civs[e.from].name}.`, '🏴', e.tile);
       R.citySprites = {}; R.dirty = true; R.miniDirty = true;
     });
+    EV.on('captureResolved', e => { if (e.city.owner === G.human) this.toast(`${e.city.name} est annexée.`, '🏛️', e.city.tile); });
     EV.on('tech', (ci, id, source) => {
       if (ci !== G.human) return;
       SFX.play('tech');
@@ -1174,7 +1202,8 @@ const UI = {
         h('li', null, 'Touchez une case lointaine pour tracer un trajet, puis touchez-la à nouveau pour confirmer.'),
         h('li', null, 'Appui long sur une case : informations sur le terrain. Touchez une de vos villes pour l’ouvrir.')),
       h('h3', null, 'Villes'), h('p', null, 'Chaque habitant exploite une case : 🌾 nourriture (croissance), ⚒️ production, 🪙 commerce (impôts, science, luxe). Les villes de plus de 8 habitants ont besoin d’un aqueduc. Trop de mécontents provoquent un désordre civil : construisez des temples, augmentez le luxe ou créez des artistes en retirant des travailleurs.'),
-      h('h3', null, 'Colons et ouvriers'), h('p', null, 'Les colons fondent des villes (la ville doit avoir 2 habitants pour en former). Colons et ouvriers construisent routes (+commerce, déplacements), irrigation (+nourriture, près de l’eau) et mines (+production).'),
+      h('h3', null, 'Colons et ouvriers'), h('p', null, 'Les colons fondent des villes (la ville doit avoir 2 habitants pour en former). Colons et ouvriers construisent routes (+commerce, déplacements), irrigation (+nourriture, près de l’eau ; partout par un canal avec la Construction, en deux fois plus de temps), mines (+production) et, avec l’Industrialisation, champs cultivés sur les cases irriguées (+50 % de nourriture).'),
+      h('h3', null, 'Conquête'), h('p', null, 'Une ville prise peut être annexée (ses savants vous livrent une à trois technologies) ou rasée (pillage en or, une chance sur deux de découvrir une technologie).'),
       h('h3', null, 'Combat'), h('p', null, 'L’attaque de l’assaillant affronte la défense du défenseur, modifiée par le terrain (collines ×1,5, montagnes ×2), la fortification (×1,5), les remparts (×3) et l’expérience (★ ×1,5). Hors des villes, si le défenseur perd, toute la pile est détruite.'),
       h('h3', null, 'Diplomatie'), h('p', null, 'À la rencontre, une paix s’installe : vos troupes ne peuvent pas entrer sur le territoire de l’autre. Les dirigeants changent d’avis selon votre puissance, vos cadeaux et vos frontières.'),
       h('h3', null, 'Gouvernements'), h('p', null, 'Le Despotisme pénalise les cases très productives. La Monarchie supprime cette pénalité. La République et la Démocratie augmentent fortement le commerce mais vos troupes à l’étranger mécontentent la population.'),

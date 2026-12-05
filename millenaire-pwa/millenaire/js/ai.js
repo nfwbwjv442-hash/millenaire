@@ -153,6 +153,7 @@ function workValue(ci, tile, kind) {
   if (kind === 'mine' && tileResource(tile) && G._owner[tile] === ci) v += 12; // ressource stratégique
   if (kind === 'rail') v = worked ? 6 : Object.values(G.cities).some(c => c.owner === ci && MAP.dist(c.tile, tile) <= 2) ? 2 : 0;
   if (kind === 'clear') v = t.t === 'swamp' ? 3 : t.t === 'jungle' ? 3 : 0;
+  if (kind === 'farm') v = (t.t === 'grass' || t.t === 'plains') ? 9 : t.t === 'hills' ? 5 : 3;
   if (GOVS[G.civs[ci].gov].penalty && kind === 'irr' && t.t === 'grass' && t.sp < 0) v -= 3;
   if (worked) v *= 2;
   return v;
@@ -168,7 +169,7 @@ function bestWorkNear(u) {
     if (unitsAt(tile).some(x => x !== u && x.owner === ci && x.work)) continue;
     const fake = { ...u, tile };
     for (const k of workOptions(fake)) {
-      const v = workValue(ci, tile, k) / workTime(k, t.t, t, ci) * 10 - MAP.dist(u.tile, tile) * 0.6;
+      const v = workValue(ci, tile, k) / workTime(k, t.t, t, ci, tile) * 10 - MAP.dist(u.tile, tile) * 0.6;
       if (v > bs) { bs = v; best = { tile, kind: k }; }
     }
   }
@@ -230,6 +231,9 @@ async function executeOrders(u) {
 //  IA
 // ============================================================================
 const AI_SITE_CACHE = {};
+const AI_CITY_GAP = 4; // distance minimale entre une nouvelle ville de l'IA et toute autre ville
+// Nombre de villes au-delà duquel le régime rend des citoyens mécontents (cf. cityStats)
+const AI_HAPPY_CITIES = { anarchy: 6, despotism: 8, monarchy: 10, republic: 14, democracy: 16 };
 function findCitySite(u) {
   const ci = u.owner;
   let best = -1, bs = 0;
@@ -237,15 +241,16 @@ function findCitySite(u) {
   for (const tile of MAP.inRadius(u.tile, 9)) {
     const t = G.tiles[tile];
     if (t.t === 'ocean' || t.t === 'glacier' || t.t === 'mount') continue;
-    if (cities.some(c => MAP.dist(c.tile, tile) < 3)) continue;
+    // une ville exploite un rayon de 2 : à moins de 4 cases, deux villes se volent leurs terres
+    if (cities.some(c => MAP.dist(c.tile, tile) < AI_CITY_GAP)) continue;
     const ow = G._owner[tile]; if (ow >= 0 && ow !== ci) continue;
     if (unitsAt(tile).some(x => x.owner !== ci)) continue;
     // ne pas viser une case déjà visée par un autre colon
-    if (civUnits(ci).some(o => o !== u && o.order && o.order.type === 'settle' && MAP.dist(o.order.target, tile) < 3)) continue;
+    if (civUnits(ci).some(o => o !== u && o.order && o.order.type === 'settle' && MAP.dist(o.order.target, tile) < AI_CITY_GAP)) continue;
     let v = siteValue(G.tiles, tile, true);
     const own = cities.filter(c => c.owner === ci);
     const dmin = own.length ? Math.min(...own.map(c => MAP.dist(c.tile, tile))) : 4;
-    if (dmin === 3) v += 6; else if (dmin === 4) v += 3; else if (dmin > 6) v -= (dmin - 6) * 6;
+    if (dmin === 4) v += 6; else if (dmin === 5) v += 4; else if (dmin > 6) v -= (dmin - 6) * 6;
     v -= MAP.dist(u.tile, tile) * 3;
     if (dangerAt(ci, tile)) v -= 30;
     if (v > bs) { bs = v; best = tile; }
@@ -278,7 +283,8 @@ function aiChooseProduction(c) {
   const wantDef = 1 + (G.turn > 40 ? 1 : 0) + (threat > 0 ? 1 : 0) + (war && ncity > 3 ? 0 : 0);
   if (defs < wantDef) return { kind: 'unit', id: bestUnitFor(ci, 'def', c) };
   const settlers = units.filter(u => UNIT[u.type].flags.has('settle')).length + civCities(ci).filter(x => x !== c && x.prod && x.prod.id === 'settlers').length;
-  const maxCities = { petite: 10, normale: 14, grande: 20 }[G.opts.size] || 14;
+  // plafond : taille de la carte, et pas plus de 2 villes au-delà du seuil de bonheur du régime
+  const maxCities = Math.min({ petite: 10, normale: 14, grande: 20 }[G.opts.size] || 14, (AI_HAPPY_CITIES[civ.gov] || 8) + 2);
   if (c.size >= 2 && st.foodSurplus >= 1 && settlers < Math.max(1, Math.ceil(ncity / 3)) && ncity < maxCities && hasExpansionRoom(ci) && !(threat > 0))
     return { kind: 'unit', id: 'settlers' };
   const workers = units.filter(u => u.type === 'workers').length + civCities(ci).filter(x => x !== c && x.prod && x.prod.id === 'workers').length;
@@ -457,13 +463,13 @@ async function aiSettler(u) {
   }
   const tgt = u.order.target;
   if (u.tile === tgt) {
-    if (canFoundCity(u) && !Object.values(G.cities).some(c => MAP.dist(c.tile, tgt) < 3)) { foundCity(u); return; }
+    if (canFoundCity(u) && !Object.values(G.cities).some(c => MAP.dist(c.tile, tgt) < AI_CITY_GAP)) { foundCity(u); return; }
     u.order = null; return;
   }
   const p = findPath(u, tgt, { avoidDanger: true, maxNodes: 2500 });
   if (!p) { u.order = null; return; }
   await followPath(u, p);
-  if (G.units[u.id] && u.tile === tgt && canFoundCity(u) && !Object.values(G.cities).some(c => MAP.dist(c.tile, tgt) < 3)) foundCity(u);
+  if (G.units[u.id] && u.tile === tgt && canFoundCity(u) && !Object.values(G.cities).some(c => MAP.dist(c.tile, tgt) < AI_CITY_GAP)) foundCity(u);
 }
 
 function nearestOwnCity(ci, tile) {

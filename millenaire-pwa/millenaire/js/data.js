@@ -1,6 +1,6 @@
 'use strict';
 // Version du jeu : affichée sur l'écran titre, reprise dans le nom du cache (sw.js) et du zip de mise à jour
-const GAME_VERSION = '2.3';
+const GAME_VERSION = '2.4';
 // ============================================================================
 //  MILLÉNAIRE — données de règles
 // ============================================================================
@@ -37,7 +37,10 @@ const WORK_TIME = {
   irr:   { grass: 5, plains: 5, desert: 5, tundra: 5, hills: 10 },
   mine:  { desert: 5, glacier: 15, hills: 10, mount: 10 },
   clear: { forest: 5, jungle: 10, swamp: 15 }, // transforme en prairie/plaine
+  farm:  { grass: 5, plains: 5, desert: 5, tundra: 5, hills: 8 }, // champs cultivés, sur une case irriguée
 };
+const CANAL_TECH = 'construction';      // irrigation possible loin de l'eau (temps doublé)
+const FARM_TECH = 'industrialization';  // champs cultivés : +50 % de nourriture
 
 // ---------------------------------------------------------------------------
 // Technologies
