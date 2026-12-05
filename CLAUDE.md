@@ -39,7 +39,8 @@ GitHub → dossier `millenaire-pwa/millenaire` → Add file → Upload files →
   2.4 ville prise : annexer (1 à 3 technologies) ou raser (or + une chance sur deux d'une technologie) ; canal (Construction) ;
   champs cultivés (Industrialisation, +50 % de nourriture) ; l'IA espace ses villes de 4 cases et limite leur nombre au seuil de bonheur ·
   2.5 ressources = accès (une mine suffit, une mine vendue ne sert plus chez soi) ; agressivité des barbares au choix ·
-  2.6 plusieurs parties sauvegardées (« Mes parties ») ; code de partie ; hasard sauvegardé (parties rejouables à l'identique).
+  2.6 plusieurs parties sauvegardées (« Mes parties ») ; code de partie ; hasard sauvegardé (parties rejouables à l'identique) ·
+  2.7 ouvriers automatiques « en tournée » (ville d'origine → route vers la plus proche → l'aménager… ; retour chez soi après Construction/Industrialisation/Chemin de fer ; réseau ferré couvrant d'abord), aussi pour l'IA.
 
 ## Architecture (`millenaire-pwa/millenaire/`)
 
@@ -70,6 +71,8 @@ Mouvements en tiers : `u.mv` = points × 3 ; route = 1, voie ferrée = 0 (plafon
 - **Ressources** (depuis 2.5) : `resFree` = accès = mines (cases minées ou sous une ville, sur son territoire) + achats − ventes ; ≥ 1 suffit pour construire sans limite (rien n'est réservé par unité). `resSellable` = mines − ventes (on ne revend pas un achat).
 - **Déterminisme** (depuis 2.6) : même code (`G.seed`) + mêmes réglages + mêmes actions = même partie, rechargement compris (`o.rng` dans la sauvegarde). Tout hasard de jeu passe par `rand`/`pick`/`chance`/`shuffle` (jamais `Math.random`, ni horloge dans la logique de jeu). Sert à jouer en miroir avec le propriétaire.
 - **Sauvegardes** (depuis 2.6) : une par partie, `millenaire_game_<gid>` + index `millenaire_games` + `millenaire_last`. Les anciennes clés `millenaire_auto`/`manual` ont été reprises (`migrateSaves`) et laissées en place.
+- **Ouvriers automatiques** (`ai.js`, `planWork`) : état dans `u.plan` (home, target, from, phase 'improve'|'road', visited, mark). `cityTask` ne défait jamais une irrigation par une mine (ni l'inverse). `roadPath` reste sur son territoire ou en terrain neutre. `bestWorkNear` ne sert plus que de secours.
+- **Encodage** : ne jamais réécrire un fichier avec `Get-Content`/`Set-Content` de Windows PowerShell 5.1 (accents cassés) ; utiliser l'outil d'édition.
 - **Barbares** : niveau `G.opts.barb` (index de `BARB_LEVELS`, « Normaux » si absent) ; lire via `barbLevel()`. `canBuildUnit`/`canBuildBuilding` ont un paramètre `ignoreRes` pour afficher les objets « ressource manquante ».
 
 ## Tests

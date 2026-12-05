@@ -175,9 +175,149 @@ function bestWorkNear(u) {
   }
   return best;
 }
+// --- Travail automatique « en tournée » ---------------------------------------------------------
+// 1) l'ouvrier aménage d'abord sa ville d'origine (cases travaillées + les deux prochaines) ;
+// 2) puis relie par la route la ville la plus proche pas encore visitée ; 3) l'aménage, et ainsi de suite ;
+// 4) une découverte qui ouvre un nouvel aménagement le renvoie chez lui recommencer la tournée ;
+// 5) avec le Chemin de fer (et du charbon), sa priorité est un réseau ferré qui relie toutes les villes.
+const IMPROVE_TECHS = ['construction', 'industrialization', 'railroad']; // canal, champs cultivés, voie ferrée
+const AW_MIN_VALUE = 4; // en dessous, un aménagement ne vaut pas le déplacement
+function ownCity(ci, id) { const c = G.cities[id]; return c && c.owner === ci ? c : null; }
+
+// Chemin de route entre deux cases, sur son territoire ou en terrain neutre : préfère les routes et voies existantes
+function roadPath(ci, from, to) {
+  if (from === to) return [];
+  const civ = G.civs[ci], N = MAP.N;
+  const g = new Float32Array(N).fill(Infinity), came = new Int32Array(N).fill(-1);
+  const heap = new MinHeap();
+  g[from] = 0; heap.push(MAP.dist(from, to), from);
+  let n = 0;
+  while (heap.size) {
+    const [, cur] = heap.pop();
+    if (cur === to) break;
+    if (++n > 5000) return null;
+    for (const j of MAP.neighbors(cur)) {
+      const t = G.tiles[j];
+      if (t.t === 'ocean' || (civ.human && !civ.known[j])) continue;
+      const ow = G._owner[j]; if (ow >= 0 && ow !== ci) continue;
+      const cj = cityAt(j); if (cj && cj.owner !== ci) continue;
+      const c = t.rail ? 0.5 : (t.road || cj) ? 1 : 1 + (WORK_TIME.road[t.t] || 8) / 2;
+      if (g[cur] + c < g[j]) { g[j] = g[cur] + c; came[j] = cur; heap.push(g[j] + MAP.dist(j, to), j); }
+    }
+  }
+  if (came[to] < 0) return null;
+  const path = []; for (let k = to; k !== from; k = came[k]) { path.push(k); if (path.length > 300) return null; }
+  return path.reverse();
+}
+// une case est-elle déjà prise par un autre ouvrier de la même civilisation ?
+function awBusy(u, tile) { return unitsAt(tile).some(x => x !== u && x.owner === u.owner && x.work); }
+// meilleur aménagement à faire pour une ville (cases travaillées, centre, et les deux meilleures cases libres)
+function cityTask(u, c) {
+  const ci = u.owner;
+  const free = MAP.cityTiles(c.tile).filter(t => !c.worked.includes(t) && cityWorkable(c, t))
+    .sort((a, b) => sum3(tileYield(b, c)) - sum3(tileYield(a, c)) || a - b).slice(0, 2);
+  let best = null, bs = -1e9;
+  for (const tile of [c.tile, ...c.worked, ...free]) {
+    const t = G.tiles[tile];
+    if (t.t === 'ocean' || G._owner[tile] !== ci || awBusy(u, tile)) continue;
+    if (unitsAt(tile).some(x => x.owner !== ci)) continue;
+    for (const k of workOptions({ ...u, tile, carriedBy: 0 })) {
+      if ((k === 'mine' && t.irr) || (k === 'irr' && t.mine)) continue; // ne pas défaire un aménagement
+      const v = workValue(ci, tile, k);
+      if (v < AW_MIN_VALUE) continue;
+      const s = v / workTime(k, t.t, t, ci, tile) * 10 - MAP.dist(u.tile, tile) * 0.6;
+      if (s > bs) { bs = s; best = { tile, kind: k }; }
+    }
+  }
+  return best;
+}
+// prochaine case de route (ou de voie ferrée) sur un tracé, la plus proche de l'ouvrier
+function pathTask(u, path, rail) {
+  let best = null, bd = 1e9;
+  for (const tile of path) {
+    const t = G.tiles[tile];
+    if (cityAt(tile) || awBusy(u, tile) || unitsAt(tile).some(x => x.owner !== u.owner)) continue;
+    const kind = !t.road && WORK_TIME.road[t.t] ? 'road' : rail && !t.rail && WORK_TIME.rail[t.t] ? 'rail' : null;
+    if (!kind) continue;
+    const d = MAP.dist(u.tile, tile);
+    if (d < bd) { bd = d; best = { tile, kind }; }
+  }
+  return best;
+}
+// réseau ferré : chaque ville reliée à la ville déjà reliée la plus proche (arbre couvrant), recalculé une fois par tour
+const _railNet = {};
+function railNetwork(ci) {
+  const key = G.turn + ':' + civCities(ci).length;
+  if (_railNet[ci] && _railNet[ci].key === key && _railNet[ci].G === G) return _railNet[ci].paths;
+  const cities = civCities(ci), paths = [];
+  const cap = ownCity(ci, G.civs[ci].capital) || cities[0];
+  if (cap) {
+    const linked = [cap], left = cities.filter(c => c !== cap);
+    while (left.length) {
+      let bp = null, bd = 1e9;
+      for (const b of left) for (const a of linked) { const d = MAP.dist(a.tile, b.tile); if (d < bd) { bd = d; bp = [a, b]; } }
+      const [a, b] = bp; left.splice(left.indexOf(b), 1);
+      const p = roadPath(ci, a.tile, b.tile);
+      if (p) { paths.push(p); linked.push(b); } // ville injoignable par la terre (autre île) : ignorée
+    }
+  }
+  _railNet[ci] = { key, G, paths };
+  return paths;
+}
+function canRail(ci) { return G.civs[ci].techs.includes('railroad') && resSupply(ci).coal > 0; }
+
+function planWork(u) {
+  const ci = u.owner, civ = G.civs[ci];
+  const mark = IMPROVE_TECHS.filter(t => civ.techs.includes(t)).length;
+  let p = u.plan;
+  const home = ownCity(ci, u.home) || (p && ownCity(ci, p.home)) || nearestOwnCity(ci, u.tile);
+  if (!home) return null;
+  if (!p || !ownCity(ci, p.home)) p = u.plan = { home: home.id, target: home.id, from: 0, phase: 'improve', visited: [], mark };
+  // 4) nouvelle découverte utile : retour à la maison, la tournée recommence
+  if (mark > p.mark) { p.mark = mark; p.target = p.home; p.phase = 'improve'; p.visited = []; }
+  // 5) réseau ferré prioritaire
+  if (canRail(ci)) {
+    let best = null, bd = 1e9;
+    for (const path of railNetwork(ci)) { const t = pathTask(u, path, true); if (t) { const d = MAP.dist(u.tile, t.tile); if (d < bd) { bd = d; best = t; } } }
+    if (best) return best;
+  }
+  // 1) à 3) tournée des villes
+  let laps = 0;
+  for (let guard = 0; guard < 60; guard++) {
+    let c = ownCity(ci, p.target);
+    if (!c) { p.target = p.home; p.phase = 'improve'; p.visited = []; c = ownCity(ci, p.home); }
+    if (p.phase === 'road') {
+      const from = ownCity(ci, p.from);
+      const path = from ? roadPath(ci, from.tile, c.tile) : null;
+      if (!path) { // ville injoignable par la terre (autre île) : on la saute
+        if (!p.visited.includes(c.id)) p.visited.push(c.id);
+        p.target = from ? from.id : p.home; p.phase = 'improve';
+        continue;
+      }
+      const t = pathTask(u, path, false);
+      if (t) return t;
+      p.phase = 'improve'; // villes reliées : on aménage la nouvelle
+      continue;
+    }
+    const t = cityTask(u, c);
+    if (t) return t;
+    if (!p.visited.includes(c.id)) p.visited.push(c.id);
+    // ville suivante : la plus proche pas encore visitée
+    const next = civCities(ci).filter(x => !p.visited.includes(x.id))
+      .sort((a, b) => MAP.dist(c.tile, a.tile) - MAP.dist(c.tile, b.tile) || a.id - b.id)[0];
+    if (next) { p.from = c.id; p.target = next.id; p.phase = 'road'; continue; }
+    // tournée finie : on recommence chez soi (une seule fois par tour si rien n'est à faire)
+    if (++laps > 1) { p.target = p.home; p.visited = []; return null; }
+    p.target = p.home; p.phase = 'improve'; p.visited = [];
+  }
+  return null;
+}
+
 async function autoWork(u) {
   if (u.work) return true;
-  const b = bestWorkNear(u);
+  let b = planWork(u);
+  if (b && b.tile !== u.tile && !findPath(u, b.tile, { maxNodes: 1500 })) b = null; // inaccessible : autre chose en attendant
+  if (!b) b = bestWorkNear(u);
   if (!b) return false;
   if (b.tile === u.tile) { startWork(u, b.kind); return true; }
   const p = findPath(u, b.tile, { maxNodes: 1200 });
