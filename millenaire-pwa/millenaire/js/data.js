@@ -1,12 +1,12 @@
 'use strict';
 // Version du jeu : affichée sur l'écran titre, reprise dans le nom du cache (sw.js) et du zip de mise à jour
-const GAME_VERSION = '2.7';
+const GAME_VERSION = '3.1';
 // ============================================================================
 //  MILLÉNAIRE — données de règles
 // ============================================================================
 
 const TERRAIN = {
-  ocean:   { name: 'Océan',     f: 1, s: 0, t: 2, mv: 1, def: 1,    irr: 0, mine: 0, road: false, water: true,
+  ocean:   { name: 'Océan',     f: 1, s: 0, t: 2, mv: 1, def: 1,    irr: 0, mine: 2, road: false, water: true,
              sp: [{ name: 'Poissons', icon: '🐟', f: 2, s: 0, t: 0 }, { name: 'Baleines', icon: '🐋', f: 1, s: 1, t: 0 }] },
   grass:   { name: 'Prairie',   f: 2, s: 0, t: 0, mv: 1, def: 1,    irr: 1, mine: 0, road: true,
              sp: [{ name: 'Ressources', icon: '🪵', f: 0, s: 1, t: 0 }] },
@@ -35,12 +35,13 @@ const WORK_TIME = {
   road:  { grass: 2, plains: 2, desert: 2, tundra: 2, glacier: 4, forest: 4, jungle: 4, swamp: 4, hills: 4, mount: 6 },
   rail:  { grass: 3, plains: 3, desert: 3, tundra: 3, glacier: 6, forest: 6, jungle: 6, swamp: 6, hills: 6, mount: 9 }, // sur une route, avec Chemin de fer
   irr:   { grass: 5, plains: 5, desert: 5, tundra: 5, hills: 10 },
-  mine:  { desert: 5, glacier: 15, hills: 10, mount: 10 },
+  mine:  { desert: 5, glacier: 15, hills: 10, mount: 10, ocean: 6 }, // sur l'océan : plateforme marine (Bateau-atelier)
   clear: { forest: 5, jungle: 10, swamp: 15 }, // transforme en prairie/plaine
   farm:  { grass: 5, plains: 5, desert: 5, tundra: 5, hills: 8 }, // champs cultivés, sur une case irriguée
 };
 const CANAL_TECH = 'construction';      // irrigation possible loin de l'eau (temps doublé)
 const FARM_TECH = 'industrialization';  // champs cultivés : +50 % de nourriture
+const MARINE_TECH = 'marinework';        // plateformes marines sur l'océan (Bateau-atelier)
 
 // ---------------------------------------------------------------------------
 // Technologies
@@ -75,6 +76,7 @@ const TECHS = [
   // Moyen Âge
   ['feudalism', 'Féodalité', ['monarchy', 'warcode'], 2],
   ['monotheism', 'Monothéisme', ['philosophy', 'polytheism'], 2],
+  ['theatre', 'Théâtre', ['philosophy', 'trade'], 2],
   ['chivalry', 'Chevalerie', ['feudalism', 'horse'], 2],
   ['banking', 'Banque', ['trade', 'republic'], 2],
   ['university', 'Université', ['astronomy', 'philosophy'], 2],
@@ -96,6 +98,7 @@ const TECHS = [
   // Ère industrielle
   ['railroad', 'Chemin de fer', ['steam', 'bridges'], 4],
   ['industrialization', 'Industrialisation', ['railroad', 'banking'], 4],
+  ['marinework', 'Aménagement marin', ['industrialization', 'navigation'], 4],
   ['electricity', 'Électricité', ['metallurgy', 'magnetism'], 4],
   ['tactics', 'Tactique', ['conscription', 'leadership'], 4],
   ['corporation', 'Grandes entreprises', ['economics', 'industrialization'], 4],
@@ -146,6 +149,7 @@ const UNITS_RAW = [
   ['frigate',   'Frégate',        4, 2, 4, 20, 1, 50, 'magnetism',    'ironclad',   'sea carry2', '🏴‍☠️'],
   ['ironclad',  'Cuirassé',       4, 4, 4, 30, 1, 60, 'steam',        'destroyer',  'sea', '⚓'],
   ['destroyer', 'Destroyer',      4, 4, 8, 30, 1, 60, 'combustion',   null,         'sea', '🚤'],
+  ['workboat',  'Bateau-atelier', 0, 1, 3, 10, 1, 40, 'marinework',   null,         'sea seawork nonmil', '🏗️'],
   ['transport', 'Transport',      0, 3, 5, 30, 1, 50, 'industrialization', null,    'sea carry8 nonmil', '🛳️'],
   ['battleship','Navire de ligne',12,12, 4, 40, 2,160, 'automobile',   null,         'sea', '🚢'],
 ];
@@ -238,7 +242,21 @@ const GOVS = {
   despotism: { name: 'Despotisme', tech: null,        maxRate: 60, corruption: 0.35, freeUnits: 3, penalty: true,  tradeBonus: false, martial: 1, desc: '−1 sur les cases produisant plus de 2. Loi martiale.' },
   monarchy:  { name: 'Monarchie',  tech: 'monarchy',  maxRate: 70, corruption: 0.25, freeUnits: 3, penalty: false, tradeBonus: false, martial: 1, desc: 'Pas de pénalité de production. Loi martiale.' },
   republic:  { name: 'République', tech: 'republic',  maxRate: 80, corruption: 0.2, freeUnits: 0, penalty: false, tradeBonus: true,  martial: 0, desc: '+1 commerce sur les cases commerçantes. Unités payantes.' },
-  democracy: { name: 'Démocratie', tech: 'democracy', maxRate: 90, corruption: 0.05, freeUnits: 0, penalty: false, tradeBonus: true,  martial: 0, desc: '+1 commerce, corruption quasi nulle. Unités payantes.' },
+  // régime de guerre : armée et ouvriers bon marché, pas de lassitude de guerre, mais pas de bonus de commerce
+  totalitarianism: { name: 'Totalitarisme', tech: 'conscription', maxRate: 70, corruption: 0.2, freeUnits: 3, freeWorkers: true, penalty: false, tradeBonus: false, martial: 1, desc: '3 unités gratuites par ville, ouvriers gratuits, aucune lassitude de guerre. Loi martiale. Pas de bonus de commerce.' },
+  democracy: { name: 'Démocratie', tech: 'democracy', maxRate: 90, corruption: 0.05, freeUnits: 0, freeWorkerPool: 15, penalty: false, tradeBonus: true,  martial: 0, desc: '+1 commerce, corruption quasi nulle. 15 ouvriers gratuits pour tout l’empire ; autres unités payantes.' },
+};
+
+// ---------------------------------------------------------------------------
+// Reconversion d'une ville : au lieu de construire, elle transforme la moitié
+// de sa production (boucliers après entretien des unités) en or, culture ou science.
+// Production : { kind: 'convert', id }
+// ---------------------------------------------------------------------------
+const CONVERSION_RATE = 0.5;
+const CONVERSIONS = {
+  gold:    { name: 'Profit',    tech: 'banking', icon: '💰', unit: '🪙', desc: '50 % de la production devient de l’or chaque tour.' },
+  culture: { name: 'Culture',   tech: 'theatre', icon: '🎭', unit: '🎭', desc: '50 % de la production devient du divertissement : aucune révolte dans la ville.' },
+  science: { name: 'Recherche', tech: 'physics', icon: '🔬', unit: '🔬', desc: '50 % de la production devient de la science chaque tour.' },
 };
 
 // ---------------------------------------------------------------------------

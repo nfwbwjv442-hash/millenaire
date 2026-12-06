@@ -103,7 +103,7 @@ const UI = {
       h('div', { class: 'u-info' },
         h('b', null, d.name, u.vet ? h('span', { class: 'vet' }, ' ★ vétéran') : ''),
         h('small', null, `⚔ ${d.a}  🛡 ${d.d}  👣 ${mvTxt}  ❤ ${u.hp}/${d.hp}`),
-        h('small', { class: 'dim' }, TERRAIN[t.t].name + (t.river ? ', rivière' : '') + (t.rail ? ', voie ferrée' : t.road ? ', route' : '') + (home ? ' · ' + home.name : '') + (u.work ? ` · travaux ${u.work.prog}/${workTime(u.work.kind, t.t, t, u.owner, u.tile)}` : ''))),
+        h('small', { class: 'dim' }, TERRAIN[t.t].name + (t.river ? ', rivière' : '') + (t.rail ? ', voie ferrée' : t.road ? ', route' : '') + (home ? ' · 🏠 ' + home.name : '') + (u.work ? ` · travaux ${u.work.prog}/${workTime(u.work.kind, t.t, t, u.owner, u.tile)}` : ''))),
     ));
     const acts = h('div', { class: 'actions' });
     for (const a of this.unitActions(u)) {
@@ -121,10 +121,17 @@ const UI = {
     }
     if (canFoundCity(u)) out.push({ icon: '🏛️', label: 'Fonder', primary: true, fn: () => this.foundCityUI(u) });
     for (const k of workOptions(u)) {
-      const lab = { road: ['🛤️', 'Route'], rail: ['🚂', 'Voie ferrée'], irr: ['💧', hasWaterAccess(u.tile) ? 'Irriguer' : 'Canal'], farm: ['🌾', 'Champs'], mine: ['⛏️', 'Mine'], clear: ['🪓', TERRAIN[G.tiles[u.tile].t].name === 'Forêt' ? 'Défricher' : 'Assécher'] }[k];
+      const lab = { road: ['🛤️', 'Route'], rail: ['🚂', 'Voie ferrée'], irr: ['💧', hasWaterAccess(u.tile) ? 'Irriguer' : 'Canal'], farm: ['🌾', 'Champs'], mine: G.tiles[u.tile].t === 'ocean' ? ['🏗️', 'Plateforme'] : ['⛏️', 'Mine'], clear: ['🪓', TERRAIN[G.tiles[u.tile].t].name === 'Forêt' ? 'Défricher' : 'Assécher'] }[k];
       out.push({ icon: lab[0], label: `${lab[1]} (${workTime(k, G.tiles[u.tile].t, G.tiles[u.tile], u.owner, u.tile)})`, fn: () => { startWork(u, k); this.afterAction(u); } });
     }
     const here = cityAt(u.tile);
+    // rattacher l'unité à la ville où elle se trouve : c'est désormais cette ville qui paie son entretien
+    if (here && here.owner === u.owner && u.home !== here.id && !u.carriedBy) out.push({ icon: '📌', label: `Rattacher à ${here.name}`, fn: () => {
+      const old = G.cities[u.home];
+      u.home = here.id;
+      this.toast(`${d.name} rattachée à ${here.name}` + (old ? ` (au lieu de ${old.name})` : '') + ' : son entretien est désormais payé par cette ville.', '📌', here.tile, 3000);
+      this.updateUnitPanel(); this.updateHud();
+    } });
     if (d.flags.has('settle') && here && here.owner === u.owner && here.size < sizeCap(here)) out.push({ icon: '🏘️', label: 'Rejoindre', fn: () => { here.size++; autoAssign(here); killUnit(u, 'join'); this.toast(`Les colons rejoignent ${here.name} (+1 habitant).`, '🏘️', here.tile); this.selectUnit(this.nextUnit()); this.updateHud(); } });
     if (!d.sea && !u.carriedBy && boardableShip(u, u.tile)) out.push({ icon: '⛵', label: 'Embarquer', fn: () => { const s = boardableShip(u, u.tile); u.carriedBy = s.id; u.sentry = 1; this.toast(`${d.name} embarque à bord : ${UNIT[s.type].name}.`, '⛵'); this.afterAction(u); } });
     { const t = upgradeTarget(u.owner, u.type), c0 = cityAt(u.tile);
@@ -139,7 +146,7 @@ const UI = {
         }
       } });
     }
-    if (d.flags.has('work')) out.push({ icon: '🤖', label: 'Auto', fn: async () => { u.order = { type: 'autowork' }; this.busy = true; await executeOrders(u); this.busy = false; this.afterAction(u, true); } });
+    if (d.flags.has('work') || d.flags.has('seawork')) out.push({ icon: '🤖', label: 'Auto', fn: async () => { u.order = { type: 'autowork' }; this.busy = true; await executeOrders(u); this.busy = false; this.afterAction(u, true); } });
     if (d.mil && !d.sea) out.push({ icon: '🧱', label: 'Fortifier', fn: () => { u.fort = 1; u.order = null; done(); } });
     out.push({ icon: '💤', label: 'Veille', fn: () => { u.sentry = 1; u.order = null; done(); } });
     if (!d.flags.has('settle') || true) out.push({ icon: '🧭', label: 'Explorer', fn: async () => { u.order = { type: 'explore' }; this.busy = true; await executeOrders(u); this.busy = false; this.afterAction(u, true); } });
@@ -782,14 +789,17 @@ const UI = {
     // production
     const cost = c.prod ? prodCost(c.prod) : 0;
     const pt = c.prod && st.shieldSurplus > 0 ? Math.max(1, Math.ceil((cost - c.shields) / st.shieldSurplus)) : '∞';
+    const isConv = c.prod && c.prod.kind === 'convert';
     const prodBox = h('div', { class: 'prod' },
       h('div', { class: 'prod-head' },
         h('span', { class: 'p-ico' }, c.prod ? (c.prod.kind === 'unit' ? this.uIcon(c.prod.id) : prodIcon(c.prod)) : '❔'),
-        h('div', { class: 'grow' }, h('b', null, c.prod ? prodName(c.prod) : 'Aucune production'), h('small', null, c.prod ? `${c.shields}/${cost} ⚒️ · ${pt} tours · ${fmtSign(st.shieldSurplus)} ⚒️/tour` + (st.unitCost ? ` (entretien ${st.unitCost})` : '') : 'Choisissez quoi construire.'))),
-      this.bar(null, c.shields, cost || 1, null, 'prod'),
+        h('div', { class: 'grow' }, h('b', null, c.prod ? prodName(c.prod) : 'Aucune production'), h('small', null,
+          isConv ? `+${st.conv} ${CONVERSIONS[c.prod.id].unit} / tour (50 % de ${Math.max(0, st.rawShields - st.unitCost)} ⚒️)` + (st.unitCost ? ` · entretien ${st.unitCost} ⚒️` : '') + (c.prod.id === 'culture' ? ' · aucune révolte' : '')
+          : c.prod ? `${c.shields}/${cost} ⚒️ · ${pt} tours · ${fmtSign(st.shieldSurplus)} ⚒️/tour` + (st.unitCost ? ` (entretien ${st.unitCost})` : '') : 'Choisissez quoi construire.'))),
+      isConv ? null : this.bar(null, c.shields, cost || 1, null, 'prod'),
       h('div', { class: 'row-btns' },
         h('button', { class: 'btn primary', onclick: () => this.chooseProduction(c) }, 'Changer'),
-        c.prod ? (() => { const bc = buyCost(c); const ok = bc > 0 && civ.gold >= bc; return h('button', { class: 'btn', disabled: !ok, onclick: async () => {
+        c.prod && !isConv ? (() => { const bc = buyCost(c); const ok = bc > 0 && civ.gold >= bc; return h('button', { class: 'btn', disabled: !ok, onclick: async () => {
           if (await this.confirm('Acheter', `Achever ${prodName(c.prod)} pour ${bc} 🪙 ? (trésor : ${civ.gold} 🪙)`, 'Acheter')) { civ.gold -= bc; c.shields = Math.max(c.shields, prodCost(c.prod)); SFX.play('build'); this.renderCity(); this.updateHud(); }
         } }, bc > 0 ? `Acheter · ${bc} 🪙` : 'Terminé'); })() : null));
     info.append(prodBox);
@@ -922,8 +932,19 @@ const UI = {
         h('span', { class: 'cost' }, h('b', null, turns(p) + ' t'), h('small', null, d.cost + ' ⚒️')));
     };
     const sec = (title, list) => list.length ? [h('h3', null, title), ...list.map(item)] : [];
+    // reconversion : la ville ne construit plus rien et transforme 50 % de sa production
+    const avail = Math.max(0, st.rawShields - st.unitCost);
+    const convItem = (id) => {
+      const cv = CONVERSIONS[id], p = { kind: 'convert', id }, cur = c.prod && c.prod.kind === 'convert' && c.prod.id === id;
+      return h('button', { class: 'row' + (cur ? ' current' : ''), onclick: () => { changeProduction(c, p); m.close(); SFX.play('click'); if (this.cityOpen) this.renderCity(); this.updateHud(); } },
+        h('span', { class: 'p-ico' }, cv.icon),
+        h('span', { class: 'grow' }, h('b', null, cv.name), h('small', null, cv.desc)),
+        h('span', { class: 'cost' }, h('b', null, `+${Math.floor(avail * CONVERSION_RATE)} ${cv.unit}`), h('small', null, 'par tour')));
+    };
+    const convs = Object.keys(CONVERSIONS).filter(id => canConvert(c.owner, id));
     body.append(this.resBar(G.human));
     body.append(...sec('Unités', opts.units), ...sec('Bâtiments', opts.blds), ...sec('Merveilles du monde', opts.wds));
+    if (convs.length) body.append(h('h3', null, 'Reconversion de la ville'), ...convs.map(convItem));
     // ce qui manque seulement d'une ressource : affiché grisé
     const blocked = [...UNITS.filter(d => d.res && !canBuildUnit(c.owner, d.id, c) && canBuildUnit(c.owner, d.id, c, true)).map(d => ({ kind: 'unit', id: d.id })),
       ...BUILDINGS.filter(b => b.res && !canBuildBuilding(c, b.id) && canBuildBuilding(c, b.id, true)).map(b => ({ kind: 'build', id: b.id }))];
@@ -1050,11 +1071,11 @@ const UI = {
     for (const c of list) {
       const st = cityStats(c);
       const cost = c.prod ? prodCost(c.prod) : 0;
-      const pt = c.prod && st.shieldSurplus > 0 ? Math.max(1, Math.ceil((cost - c.shields) / st.shieldSurplus)) : '∞';
+      const pt = c.prod && c.prod.kind === 'convert' ? `+${st.conv}` : c.prod && st.shieldSurplus > 0 ? Math.max(1, Math.ceil((cost - c.shields) / st.shieldSurplus)) + ' t' : '∞ t';
       body.append(h('button', { class: 'row', onclick: () => { m.close(); R.centerOn(c.tile, false); setTimeout(() => this.openCity(c), 30); } },
         h('span', { class: 'c-size sm', style: { background: G.civs[c.owner].color } }, c.size),
         h('span', { class: 'grow' }, h('b', null, c.name + (st.disorder ? ' 🔥' : '')), h('small', null, `🌾${fmtSign(st.foodSurplus)} ⚒️${st.shieldSurplus} 🪙${st.trade} · ${st.happy}😄 ${st.unhappy}😠`)),
-        h('span', { class: 'cost' }, h('b', null, c.prod ? prodIcon(c.prod) + ' ' + pt + ' t' : '❔'), h('small', null, prodName(c.prod)))));
+        h('span', { class: 'cost' }, h('b', null, c.prod ? prodIcon(c.prod) + ' ' + pt : '❔'), h('small', null, prodName(c.prod)))));
     }
     m = this.modal({ title: `Vos villes (${list.length})`, body, wide: true, buttons: [{ label: 'Fermer', primary: true }] });
   },
@@ -1213,7 +1234,10 @@ const UI = {
       h('h3', null, 'Barbares'), h('p', null, 'Leur agressivité se règle en début de partie, de « Inexistants » à « Très agressifs ». Peu agressifs, ils campent et ne font que se défendre.'),
       h('h3', null, 'Combat'), h('p', null, 'L’attaque de l’assaillant affronte la défense du défenseur, modifiée par le terrain (collines ×1,5, montagnes ×2), la fortification (×1,5), les remparts (×3) et l’expérience (★ ×1,5). Hors des villes, si le défenseur perd, toute la pile est détruite.'),
       h('h3', null, 'Diplomatie'), h('p', null, 'À la rencontre, une paix s’installe : vos troupes ne peuvent pas entrer sur le territoire de l’autre. Les dirigeants changent d’avis selon votre puissance, vos cadeaux et vos frontières.'),
-      h('h3', null, 'Gouvernements'), h('p', null, 'Le Despotisme pénalise les cases très productives. La Monarchie supprime cette pénalité. La République et la Démocratie augmentent fortement le commerce mais vos troupes à l’étranger mécontentent la population.'),
+      h('h3', null, 'Gouvernements'), h('p', null, 'Le Despotisme pénalise les cases très productives. La Monarchie supprime cette pénalité. La République et la Démocratie augmentent fortement le commerce mais vos troupes à l’étranger mécontentent la population ; la Démocratie entretient gratuitement 15 ouvriers pour tout l’empire. Le Totalitarisme (Conscription) est le régime de guerre : 3 unités gratuites par ville, ouvriers gratuits, aucune lassitude de guerre, mais pas de bonus de commerce.'),
+      h('h3', null, 'Reconversion des villes'), h('p', null, 'Avec la Banque, le Théâtre puis la Physique, une ville peut cesser de construire et transformer la moitié de sa production en or (Profit), en divertissement (Culture : jamais de révolte) ou en science (Recherche). Choisissez-le dans « Changer » la production.'),
+      h('h3', null, 'Villes côtières'), h('p', null, 'Avec l’Aménagement marin (ère industrielle), construisez un Bateau-atelier : sur une case d’océan de votre territoire, il pose une plateforme marine (+2 ⚒️). Le bouton « Auto » le laisse aménager tout seul les cases autour de vos villes.'),
+      h('h3', null, 'Ville de rattachement'), h('p', null, 'Chaque unité est entretenue par sa ville d’origine (🏠). Placez-la dans une autre de vos villes et touchez « 📌 Rattacher » pour que cette ville paie son entretien à la place.'),
     ), buttons: [{ label: 'Compris', primary: true }] });
   },
 
@@ -1340,6 +1364,8 @@ function techUnlocks(id) {
   for (const b of BUILDINGS) if (b.tech === id) out.push(b.icon + ' ' + b.name);
   for (const w of WONDERS) if (w.tech === id) out.push(w.icon + ' ' + w.name);
   for (const [gid, g] of Object.entries(GOVS)) if (g.tech === id) out.push('📜 ' + g.name);
+  for (const cv of Object.values(CONVERSIONS)) if (cv.tech === id) out.push(cv.icon + ' Reconversion : ' + cv.name);
   if (id === 'bridges') out.push('🛤️ Routes sur rivières');
+  if (id === MARINE_TECH) out.push('🏗️ Plateformes marines (+' + TERRAIN.ocean.mine + ' ⚒️ sur l’océan)');
   return out;
 }

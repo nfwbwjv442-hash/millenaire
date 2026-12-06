@@ -846,6 +846,13 @@ function settlersFood(c) {
 }
 
 function supportedUnits(c) { return Object.values(G.units).filter(u => u.home === c.id); }
+const isWorkerUnit = u => { const fl = UNIT[u.type].flags; return fl.has('work') && !fl.has('settle'); };
+// Démocratie : les N plus anciens ouvriers de l'empire ne coûtent rien (forfait pour tout l'empire)
+function freeWorkerPoolIds(ci, n) {
+  const ids = new Set();
+  for (const u of Object.values(G.units)) { if (ids.size >= n) break; if (u.owner === ci && isWorkerUnit(u)) ids.add(u.id); }
+  return ids;
+}
 
 // Statistiques complètes d'une ville
 function cityStats(c) {
@@ -891,15 +898,22 @@ function cityStats(c) {
   // entretien des unités
   const sup = supportedUnits(c);
   let free = gov.freeUnits, unitCost = 0, foodCost = 0;
+  const pool = gov.freeWorkerPool && sup.some(isWorkerUnit) ? freeWorkerPoolIds(c.owner, gov.freeWorkerPool) : null;
   for (const u of sup) {
     if (UNIT[u.type].flags.has('settle')) foodCost += govId === 'despotism' || govId === 'anarchy' ? 1 : 2;
+    if (gov.freeWorkers && isWorkerUnit(u)) continue; // ouvriers gratuits (Totalitarisme)
+    if (pool && pool.has(u.id)) continue;              // forfait d'ouvriers gratuits (Démocratie)
     if (free > 0) { free--; continue; }
     unitCost++;
   }
+  // reconversion (Profit / Culture / Recherche) : 50 % des boucliers disponibles
+  const convId = c.prod && c.prod.kind === 'convert' && CONVERSIONS[c.prod.id] ? c.prod.id : null;
+  const conv = convId ? Math.floor(Math.max(0, shields - unitCost) * CONVERSION_RATE) : 0;
+  if (convId === 'culture') lux += conv;
   // bonheur
   const workers = c.size - c.specialists;
   const ncities = civCities(c.owner).length;
-  const thr = { anarchy: 6, despotism: 8, monarchy: 10, republic: 14, democracy: 16 }[govId];
+  const thr = { anarchy: 6, despotism: 8, monarchy: 10, republic: 14, totalitarianism: 14, democracy: 16 }[govId];
   let base = DIFFICULTY[G.diff].content;
   if (!civ.human) base = 4;
   if (ncities > thr) base -= 1 + Math.floor((ncities - thr) / 8);
@@ -928,7 +942,9 @@ function cityStats(c) {
     for (let i = 0; i < k; i++) { if (content > 0) { content--; unhappy++; } else if (happy > 0) { happy--; content++; } }
   }
   if (G.wonders.shakespeare === c.id) { content += unhappy; unhappy = 0; }
-  const disorder = unhappy > happy;
+  if (convId === 'gold') tax += conv;
+  if (convId === 'science') sci += conv;
+  const disorder = convId === 'culture' ? false : unhappy > happy; // Culture : jamais de révolte
   const foodSurplus = food - c.size * 2 - foodCost;
   let upkeep = 0;
   for (const b of c.buildings) { const bd = BUILD[b]; if (!bd || bd.wonder) continue; let up = bd.upkeep; if (up === 1 && hasWonder(c.owner, 'smith')) up = 0; upkeep += up; }
@@ -937,17 +953,20 @@ function cityStats(c) {
     food, shields, trade, corruption, sci: disorder ? 0 : sci, tax: disorder ? 0 : tax, lux,
     foodSurplus, shieldSurplus: disorder ? Math.min(0, shieldSurplus) : shieldSurplus, unitCost, foodCost,
     happy, content, unhappy, specialists: c.specialists, disorder, upkeep,
-    growBox: foodBox(c), sciM, taxM, rawShields: shields,
+    growBox: foodBox(c), sciM, taxM, rawShields: shields, conv, convId,
   };
 }
 function foodBox(c) { return 8 + c.size * 7 + (c.size > 8 ? (c.size - 8) * 4 : 0); }
 function sizeCap(c) { if (!cityHas(c, 'aqueduct')) return 8; if (!cityHas(c, 'sewer')) return 16; return 40; }
 
-function prodCost(p) { return p.kind === 'unit' ? UNIT[p.id].cost : BUILD[p.id].cost; }
-function prodName(p) { return p ? (p.kind === 'unit' ? UNIT[p.id].name : BUILD[p.id].name) : '—'; }
-function prodIcon(p) { return p ? (p.kind === 'unit' ? UNIT[p.id].icon : BUILD[p.id].icon) : ''; }
+function prodCost(p) { return p.kind === 'convert' ? 0 : p.kind === 'unit' ? UNIT[p.id].cost : BUILD[p.id].cost; }
+function prodName(p) { return p ? (p.kind === 'convert' ? CONVERSIONS[p.id].name : p.kind === 'unit' ? UNIT[p.id].name : BUILD[p.id].name) : '—'; }
+function prodIcon(p) { return p ? (p.kind === 'convert' ? CONVERSIONS[p.id].icon : p.kind === 'unit' ? UNIT[p.id].icon : BUILD[p.id].icon) : ''; }
+function canConvert(ci, id) { const cv = CONVERSIONS[id]; return !!cv && G.civs[ci].techs.includes(cv.tech); }
+// libellé court d'une reconversion en cours : « Profit · +12 🪙 »
+function convLabel(c, st) { const cv = CONVERSIONS[c.prod.id]; return `${cv.name} · +${(st || cityStats(c)).conv} ${cv.unit}`; }
 function buyCost(c) {
-  const p = c.prod; if (!p) return 0;
+  const p = c.prod; if (!p || p.kind === 'convert') return 0;
   const total = prodCost(p), rem = Math.max(0, total - c.shields);
   if (rem === 0) return 0;
   let cost = 2 * rem + Math.floor(rem * rem / 20);
@@ -978,7 +997,7 @@ function buildOptions(c) {
 function changeProduction(c, p) {
   if (!p) return;
   // pénalité de 50 % en changeant de catégorie (unité <-> bâtiment <-> merveille)
-  const cat = q => q ? (q.kind === 'unit' ? 'u' : BUILD[q.id].wonder ? 'w' : 'b') : null;
+  const cat = q => q ? (q.kind === 'convert' ? 'c' : q.kind === 'unit' ? 'u' : BUILD[q.id].wonder ? 'w' : 'b') : null;
   if (c.prod && cat(c.prod) !== cat(p) && c.shields > 0 && !c.changedThisTurn && c.prodTurn !== G.turn) c.shields = Math.floor(c.shields / 2);
   c.prod = p; c.changedThisTurn = true; c.prodTurn = G.turn;
 }
@@ -1118,7 +1137,7 @@ function grantTech(ci, id, source) {
   if (civ.researching === id) { civ.researching = null; }
   EV.emit('tech', ci, id, source);
   // révolution possible
-  if (!civ.human && ['monarchy', 'republic', 'democracy'].includes(id)) aiConsiderGov(ci);
+  if (!civ.human && ['monarchy', 'republic', 'democracy', 'conscription'].includes(id)) aiConsiderGov(ci);
 }
 function techRate(ci) { return civCities(ci).reduce((s, c) => s + cityStats(c).sci, 0); }
 
@@ -1148,8 +1167,11 @@ function normalizeRates(civ) {
 // Travaux
 // ---------------------------------------------------------------------------
 function workOptions(u) {
-  const def = UNIT[u.type]; if (!def.flags.has('work') || u.carriedBy) return [];
+  const def = UNIT[u.type], sea = def.flags.has('seawork');
+  if ((!def.flags.has('work') && !sea) || u.carriedBy) return [];
   const t = G.tiles[u.tile], civ = G.civs[u.owner], out = [];
+  // Bateau-atelier : uniquement une plateforme marine, sur l'océan de son propre territoire
+  if (sea) return t.t === 'ocean' && !t.mine && !cityAt(u.tile) && civ.techs.includes(MARINE_TECH) && tileOwner(u.tile) === u.owner ? ['mine'] : [];
   if (t.t === 'ocean') return out;
   if (!t.road && WORK_TIME.road[t.t]) out.push('road');
   if (t.road && !t.rail && WORK_TIME.rail[t.t] && civ.techs.includes('railroad') && !cityAt(u.tile) && resSupply(u.owner).coal > 0) out.push('rail');
@@ -1248,8 +1270,13 @@ function processCity(c) {
     // impossible de soutenir les unités : dissoudre une unité
     const u = supportedUnits(c).find(x => !UNIT[x.type].flags.has('settle'));
     if (u) { killUnit(u, 'upkeep'); EV.emit('disbanded', c, u); }
-  } else c.shields += st.shieldSurplus;
+  } else if (!(c.prod && c.prod.kind === 'convert')) c.shields += st.shieldSurplus;
   c.changedThisTurn = false;
+  if (c.prod && c.prod.kind === 'convert') {
+    // reconversion : l'or / la science ont déjà été comptés via cityStats ; rien n'est construit
+    if (!canConvert(c.owner, c.prod.id)) c.prod = civ.human ? null : aiChooseProduction(c);
+    return;
+  }
   if (!c.prod) c.prod = defaultProduction(c);
   const p = c.prod;
   if (p.kind === 'build' && BUILD[p.id].wonder && G.wonders[p.id]) {

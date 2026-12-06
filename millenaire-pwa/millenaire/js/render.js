@@ -464,7 +464,14 @@ const R = {
         x.strokeStyle = 'rgba(214,176,64,.9)'; x.lineWidth = 1.1 * z;
         for (let k = -1; k <= 1; k++) { x.beginPath(); x.moveTo(sx + 10 * z + k * 6 * z, sy - 3 * z - k * 3 * z); x.lineTo(sx - 2 * z + k * 6 * z, sy + 3 * z - k * 3 * z); x.stroke(); }
       }
-      if (t.mine) {
+      if (t.mine && t.t === 'ocean') {
+        // plateforme marine : pont gris sur pilotis, petite grue orange
+        x.strokeStyle = '#2a2e36'; x.lineWidth = 1.2 * z;
+        for (const dx of [-5, 5]) { x.beginPath(); x.moveTo(sx + dx * z, sy - 1 * z); x.lineTo(sx + dx * z, sy + 5 * z); x.stroke(); }
+        x.fillStyle = '#9aa3ad'; x.fillRect(sx - 7 * z, sy - 3 * z, 14 * z, 3 * z);
+        x.strokeStyle = '#e8892b'; x.lineWidth = 1.3 * z;
+        x.beginPath(); x.moveTo(sx + 3 * z, sy - 3 * z); x.lineTo(sx + 3 * z, sy - 10 * z); x.lineTo(sx - 4 * z, sy - 8 * z); x.stroke();
+      } else if (t.mine) {
         x.fillStyle = '#3a3026'; x.beginPath(); x.moveTo(sx - 6 * z, sy + 5 * z); x.lineTo(sx, sy - 2 * z); x.lineTo(sx + 6 * z, sy + 5 * z); x.closePath(); x.fill();
         x.fillStyle = '#111'; x.beginPath(); x.arc(sx, sy + 3.5 * z, 2 * z, Math.PI, 0); x.fill();
       }
@@ -661,7 +668,8 @@ const R = {
       // production en cours, sous le nom : icône, nom et nombre de tours
       const fs2 = fs * 0.82, py = ly + fs * 1.5 + 2 * z;
       let txt, icon = null;
-      if (c.prod) {
+      if (c.prod && c.prod.kind === 'convert') { txt = convLabel(c); icon = prodIcon(c.prod); }
+      else if (c.prod) {
         const st = cityStats(c), left = prodCost(c.prod) - c.shields;
         const pt = st.shieldSurplus > 0 ? Math.max(1, Math.ceil(left / st.shieldSurplus)) : '∞';
         txt = `${prodName(c.prod)} · ${pt} t`; icon = prodIcon(c.prod);

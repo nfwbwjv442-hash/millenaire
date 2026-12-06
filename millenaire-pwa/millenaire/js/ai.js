@@ -327,6 +327,33 @@ async function autoWork(u) {
   return true;
 }
 
+// Bateau-atelier : va poser une plateforme marine sur la case d'océan libre la plus proche,
+// dans le rayon d'une de nos villes (de préférence une case déjà travaillée)
+function seaWorkTarget(u) {
+  let best = null, bs = 1e9;
+  for (const c of civCities(u.owner)) for (const t of MAP.cityTiles(c.tile)) {
+    const tt = G.tiles[t];
+    if (tt.t !== 'ocean' || tt.mine || tileOwner(t) !== u.owner) continue;
+    if (unitsAt(t).some(x => x.owner !== u.owner)) continue;
+    if (Object.values(G.units).some(x => x !== u && x.owner === u.owner && UNIT[x.type].flags.has('seawork') && (x.seaTarget === t || (x.work && x.tile === t)))) continue;
+    const s = MAP.dist(u.tile, t) + (c.worked.includes(t) ? 0 : 3);
+    if (s < bs) { bs = s; best = t; }
+  }
+  return best;
+}
+async function autoSeaWork(u) {
+  if (u.work) return true;
+  if (workOptions(u).includes('mine')) { u.seaTarget = null; startWork(u, 'mine'); return true; }
+  const t = seaWorkTarget(u);
+  if (t == null) { u.seaTarget = null; return false; }
+  const p = findPath(u, t, { maxNodes: 2500 });
+  if (!p) { u.seaTarget = null; return false; }
+  u.seaTarget = t;
+  await followPath(u, p);
+  if (G.units[u.id] && u.tile === t && workOptions(u).includes('mine')) { u.seaTarget = null; startWork(u, 'mine'); }
+  return true;
+}
+
 // --- Exécution des ordres (aller à, auto) — aussi pour le joueur ------------
 async function executeOrders(u) {
   if (!u.order || u.mv <= 0) return;
@@ -362,7 +389,7 @@ async function executeOrders(u) {
       EV.emit('exploreDone', u, home);
     }
   } else if (o.type === 'autowork') {
-    const ok = await autoWork(u);
+    const ok = UNIT[u.type].flags.has('seawork') ? await autoSeaWork(u) : await autoWork(u);
     if (!ok) { /* rien à faire pour l'instant */ }
   }
 }
@@ -373,7 +400,7 @@ async function executeOrders(u) {
 const AI_SITE_CACHE = {};
 const AI_CITY_GAP = 4; // distance minimale entre une nouvelle ville de l'IA et toute autre ville
 // Nombre de villes au-delà duquel le régime rend des citoyens mécontents (cf. cityStats)
-const AI_HAPPY_CITIES = { anarchy: 6, despotism: 8, monarchy: 10, republic: 14, democracy: 16 };
+const AI_HAPPY_CITIES = { anarchy: 6, despotism: 8, monarchy: 10, republic: 14, totalitarianism: 14, democracy: 16 };
 function findCitySite(u) {
   const ci = u.owner;
   let best = -1, bs = 0;
@@ -470,6 +497,9 @@ function aiChooseProduction(c) {
   options.sort((a, b) => b[1] - a[1]);
   if (options.length && options[0][1] > 0) return { kind: 'build', id: options[0][0] };
   // navires d'exploration si côtier et jamais construit
+  // ville côtière : un bateau-atelier s'il reste des cases d'océan travaillées sans plateforme
+  if (canBuildUnit(ci, 'workboat', c) && !units.some(u => UNIT[u.type].flags.has('seawork'))
+      && c.worked.filter(t => G.tiles[t].t === 'ocean' && !G.tiles[t].mine).length >= 2 && rand() < 0.5) return { kind: 'unit', id: 'workboat' };
   if (isCoastal(c.tile) && !units.some(u => UNIT[u.type].sea) && canBuildUnit(ci, 'trireme', c) && rand() < 0.3) return { kind: 'unit', id: 'trireme' };
   return { kind: 'unit', id: rand() < 0.5 ? bestUnitFor(ci, 'att', c) : bestUnitFor(ci, 'def', c) };
 }
@@ -517,7 +547,7 @@ function aiConsiderGov(ci) {
   if (civ.anarchy > 0) return;
   const has = t => civ.techs.includes(t);
   let target = civ.gov;
-  if (civ.aggression > 0.6) { if (has('monarchy')) target = 'monarchy'; if (has('republic') && civ.aggression < 0.7) target = 'republic'; }
+  if (civ.aggression > 0.6) { if (has('monarchy')) target = 'monarchy'; if (has('republic') && civ.aggression < 0.7) target = 'republic'; if (has('conscription')) target = 'totalitarianism'; }
   else { if (has('monarchy')) target = 'monarchy'; if (has('republic')) target = 'republic'; if (has('democracy') && civ.aggression < 0.45) target = 'democracy'; }
   if (target !== civ.gov) startRevolution(ci, target);
 }
@@ -583,6 +613,7 @@ async function aiUnit(u) {
   }
   if (def.flags.has('settle')) return aiSettler(u);
   if (def.flags.has('work')) { await autoWork(u); return; }
+  if (def.flags.has('seawork')) { if (!(await autoSeaWork(u))) u.sentry = 1; return; }
   if (def.sea) return aiShip(u);
   if (def.flags.has('explore')) { await autoExplore(u); return; }
   return aiMilitary(u);
