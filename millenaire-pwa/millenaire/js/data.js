@@ -1,6 +1,6 @@
 'use strict';
 // Version du jeu : affichée sur l'écran titre, reprise dans le nom du cache (sw.js) et du zip de mise à jour
-const GAME_VERSION = '3.1';
+const GAME_VERSION = '3.2';
 // ============================================================================
 //  MILLÉNAIRE — données de règles
 // ============================================================================
@@ -286,6 +286,7 @@ const BARBARIAN = { id: 'barb', name: 'Barbares', adj: 'barbare', leader: 'Chef 
 // start/every = premier tour et intervalle des invasions (0 = jamais), extra = guerriers en plus par invasion,
 // odds = chance de victoire minimale pour attaquer une unité voisine, siege = idem pour attaquer leur cible,
 // range = distance de recherche d'une ville à attaquer, passive = ne font que se défendre.
+const BARB_FRONTIER = 6; // les barbares n'apparaissent que là où une seule ville est à moins de 6 cases
 const BARB_LEVELS = [
   { name: 'Inexistants',    start: 0,  every: 0,  extra: 0, odds: 1,    siege: 1,    range: 0,  passive: true },
   { name: 'Peu agressifs',  start: 50, every: 24, extra: 0, odds: 1,    siege: 1,    range: 0,  passive: true },

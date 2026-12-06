@@ -1435,8 +1435,11 @@ function spawnBarbarians() {
   const target = pick(majors); if (!target) return;
   const cs = civCities(target.idx); if (!cs.length) return;
   const city = pick(cs);
-  // trouver une case de terre non vue proche
-  const ring = MAP.inRadius(city.tile, 5).filter(j => MAP.dist(j, city.tile) >= 4 && isLand(j) && !unitsAt(j).length && !cityAt(j) && !visibility(target.idx)[j]);
+  // trouver une case de terre non vue proche, en bordure : une seule ville (tous peuples confondus)
+  // à moins de BARB_FRONTIER cases — jamais dans une enclave au cœur d'un empire
+  const allCities = Object.values(G.cities);
+  const frontier = j => allCities.filter(c => MAP.dist(c.tile, j) < BARB_FRONTIER).length <= 1;
+  const ring = MAP.inRadius(city.tile, 5).filter(j => MAP.dist(j, city.tile) >= 4 && isLand(j) && !unitsAt(j).length && !cityAt(j) && !visibility(target.idx)[j] && frontier(j));
   if (!ring.length) return;
   const spot = pick(ring);
   const era = target.techs.length;
