@@ -44,8 +44,6 @@ function newGame(opts) {
   const others = shuffle(CIVS.filter(c => c !== playerCiv)).slice(0, rivals);
   const list = [playerCiv, ...others];
   list.forEach((def, idx) => G.civs.push(makeCiv(def, idx, idx === 0)));
-  // archipels : chacun connaît déjà la Cartographie pour construire des trirèmes et quitter son île
-  if (opts.land === 'archipel') G.civs.forEach(c => { c.techs.push('alphabet', 'maps'); });
   G.civs.push(makeCiv(BARBARIAN, list.length, false, true));
   G.barb = list.length;
   initRuntime();
@@ -54,11 +52,15 @@ function newGame(opts) {
     const s = starts[idx];
     const civ = G.civs[idx];
     createUnit(idx, 'settlers', s);
-    createUnit(idx, 'settlers', s);
     createUnit(idx, 'workers', s);
     createUnit(idx, 'warriors', s);
     const n = MAP.neighbors(s).filter(j => G.tiles[j].t !== 'ocean');
     createUnit(idx, 'warriors', n.length ? n[0] : s);
+    // bonus de départ tiré au sort (aussi pour l'IA) : un second colon, une découverte de l'Antiquité ou une unité spéciale
+    const kind = pick(START_BONUS);
+    if (kind === 'settlers') { createUnit(idx, 'settlers', s); civ.startBonus = { kind }; }
+    else if (kind === 'tech') { const id = pick(START_TECHS); civ.techs.push(id); civ.startBonus = { kind, id }; }
+    else { const id = pick(START_UNITS); createUnit(idx, id, s); civ.startBonus = { kind, id }; }
     if (G.diff >= 3 && idx > 0) createUnit(idx, 'settlers', s);
     // dégager les ruines autour du départ
     for (const j of MAP.inRadius(s, 3)) G.tiles[j].hut = 0;

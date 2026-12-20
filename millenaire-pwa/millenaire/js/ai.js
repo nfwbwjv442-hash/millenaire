@@ -553,7 +553,7 @@ function aiPickTech(ci) {
   let best = null, bs = -1;
   for (const t of opts) {
     let s = (TECH_PREF[t.id] || 2) + rand() * 2.5;
-    if (G.opts.land === 'archipel' && (t.id === 'seafaring' || t.id === 'navigation')) s += 5;
+    if (G.opts.land === 'archipel' && (t.id === 'alphabet' || t.id === 'maps' || t.id === 'seafaring' || t.id === 'navigation')) s += 5; // archipels : il faut des navires pour quitter son île
     if (atWarWithAnyone(ci) && UNITS.some(u => u.tech === t.id && u.mil)) s += 2 + civ.aggression * 3;
     if (WONDERS.some(w => w.tech === t.id && !G.wonders[w.id])) s += 1;
     s -= t.era * 0.4;

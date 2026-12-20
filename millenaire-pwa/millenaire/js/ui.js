@@ -1333,6 +1333,7 @@ const UI = {
       this.notify({ icon: '🏕️', title: `${yearLabel(1)}`, body: h('div', null,
         h('p', null, `Le peuple des ${G.civs[G.human].name} attend vos ordres, ${G.civs[G.human].leader}.`),
         drawn.length ? h('p', null, `🎲 Tirage : monde ${{ petite: 'petit', normale: 'normal', grande: 'grand' }[st.size]} · ${{ continents: 'continents', pangee: 'pangée', archipel: 'archipels' }[st.land]} · ${G.civs.filter(c => !c.barbarian).length - 1} rivaux.`) : null,
+        (b => b ? h('p', null, '🎁 Bonus de départ : ' + (b.kind === 'settlers' ? 'un second colon.' : b.kind === 'tech' ? `la découverte « ${TECH[b.id].name} ».` : `une unité spéciale, ${UNIT[b.id].name} ${UNIT[b.id].icon}.`)) : null)(G.civs[G.human].startBonus),
         h('p', { class: 'dim' }, 'Vos colons (🏕️) peuvent fonder une ville dès maintenant. Explorez avec vos guerriers et faites travailler vos ouvriers.'),
         h('p', { class: 'dim' }, `Code de la partie : ${G.seed}`)),
         buttons: [{ label: 'Commencer', primary: true }] });

@@ -1,6 +1,6 @@
 'use strict';
 // Version du jeu : affichée sur l'écran titre, reprise dans le nom du cache (sw.js) et du zip de mise à jour
-const GAME_VERSION = '3.3';
+const GAME_VERSION = '3.4';
 // ============================================================================
 //  MILLÉNAIRE — données de règles
 // ============================================================================
@@ -116,6 +116,10 @@ const TECHS = [
 ].map(([id, name, req, era]) => ({ id, name, req, era }));
 const TECH = Object.fromEntries(TECHS.map(t => [t.id, t]));
 const ERAS = ['Antiquité', 'Antiquité classique', 'Moyen Âge', 'Renaissance', 'Révolution industrielle', 'Ère moderne', 'Ère spatiale'];
+// Bonus de départ (un seul, tiré au sort pour chaque peuple) : second colon, découverte de l'Antiquité ou unité spéciale
+const START_BONUS = ['settlers', 'tech', 'unit'];
+const START_TECHS = TECHS.filter(t => t.era === 0 && !t.req.length).map(t => t.id); // découvertes sans prérequis
+const START_UNITS = ['archers', 'horsemen', 'phalanx'];
 
 // ---------------------------------------------------------------------------
 // Unités  [id, nom, att, def, mv, pv, puissance, coût, tech, obsolète par, flags, icône]
