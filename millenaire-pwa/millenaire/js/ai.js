@@ -49,7 +49,6 @@ function findPath(u, goal, opts = {}) {
       // terrain compatible
       if (def.sea) {
         if (t.t !== 'ocean' && !(city && city.owner === ci)) continue;
-        if (def.flags.has('coast') && t.t === 'ocean' && !MAP.neighbors(n).some(j => G.tiles[j].t !== 'ocean')) continue;
       } else if (t.t === 'ocean') continue;
       // occupants
       if (n !== goal || !opts.attack) {
@@ -61,6 +60,8 @@ function findPath(u, goal, opts = {}) {
       let c = moveCost(u, cur, n);
       c = Math.min(c, mvMax); // une unité peut toujours avancer d'une case par tour
       if (opts.avoidDanger && n !== goal && dangerAt(ci, n)) c += 6;
+      // trirème : la haute mer est dangereuse, on préfère les hauts-fonds
+      if (def.flags.has('coast') && t.t === 'ocean' && !t.shallow && !hasWonder(ci, 'lighthouse')) c += civ.human ? 2 : 8;
       const g = gScore[cur] + c;
       if (g < gScore[n]) { gScore[n] = g; came[n] = cur; heap.push(g + MAP.dist(n, goal) * 1.5, n); }
     }
@@ -116,7 +117,7 @@ function exploreTarget(u) {
       if (seen[n] || !civ.known[n]) continue;
       const t = G.tiles[n];
       if (def.sea ? t.t !== 'ocean' : t.t === 'ocean') continue;
-      if (def.flags.has('coast') && !MAP.neighbors(n).some(j => G.tiles[j].t !== 'ocean')) continue;
+      if (def.flags.has('coast') && t.t === 'ocean' && !t.shallow && !hasWonder(u.owner, 'lighthouse')) continue;
       if (unitsAt(n).some(x => x.owner !== u.owner) || (cityAt(n) && cityAt(n).owner !== u.owner)) continue;
       seen[n] = 1; q.push(n);
     }
@@ -401,19 +402,21 @@ const AI_SITE_CACHE = {};
 const AI_CITY_GAP = 4; // distance minimale entre une nouvelle ville de l'IA et toute autre ville
 // Nombre de villes au-delà duquel le régime rend des citoyens mécontents (cf. cityStats)
 const AI_HAPPY_CITIES = { anarchy: 6, despotism: 8, monarchy: 10, republic: 14, totalitarianism: 14, democracy: 16 };
-function findCitySite(u) {
-  const ci = u.owner;
+// sea = true : chercher un site sur une AUTRE île (à rejoindre en bateau)
+function findCitySite(u, sea = false) {
+  const ci = u.owner, mass = landMass(u.tile);
   let best = -1, bs = 0;
   const cities = Object.values(G.cities);
-  for (const tile of MAP.inRadius(u.tile, 9)) {
+  for (const tile of MAP.inRadius(u.tile, sea ? 13 : 9)) {
     const t = G.tiles[tile];
     if (t.t === 'ocean' || t.t === 'glacier' || t.t === 'mount') continue;
+    if (sea ? landMass(tile) === mass : landMass(tile) !== mass) continue;
     // une ville exploite un rayon de 2 : à moins de 4 cases, deux villes se volent leurs terres
     if (cities.some(c => MAP.dist(c.tile, tile) < AI_CITY_GAP)) continue;
     const ow = G._owner[tile]; if (ow >= 0 && ow !== ci) continue;
     if (unitsAt(tile).some(x => x.owner !== ci)) continue;
     // ne pas viser une case déjà visée par un autre colon
-    if (civUnits(ci).some(o => o !== u && o.order && o.order.type === 'settle' && MAP.dist(o.order.target, tile) < AI_CITY_GAP)) continue;
+    if (civUnits(ci).some(o => o !== u && o.order && (o.order.type === 'settle' || o.order.type === 'sea') && MAP.dist(o.order.target, tile) < AI_CITY_GAP)) continue;
     let v = siteValue(G.tiles, tile, true);
     const own = cities.filter(c => c.owner === ci);
     const dmin = own.length ? Math.min(...own.map(c => MAP.dist(c.tile, tile))) : 4;
@@ -448,6 +451,18 @@ function aiChooseProduction(c) {
   const units = civUnits(ci);
   if (civ.barbarian) return { kind: 'unit', id: bestUnitFor(ci, 'att', c) };
   const wantDef = 1 + (G.turn > 40 ? 1 : 0) + (threat > 0 ? 1 : 0) + (war && ncity > 3 ? 0 : 0);
+  // un colon attend un navire sur notre île : le port le plus productif en construit un
+  if (defs >= 1 && isCoastal(c.tile)) {
+    const mass = landMass(c.tile);
+    const waiting = civCities(ci).some(x => x.wantShip && G.turn - x.wantShip < 6 && landMass(x.tile) === mass);
+    const shipNear = units.some(u => UNIT[u.type].carry && !cargoOf(u).length);
+    const building = civCities(ci).some(x => x !== c && x.prod && x.prod.kind === 'unit' && UNIT[x.prod.id].carry);
+    const bestPort = civCities(ci).filter(x => isCoastal(x.tile) && landMass(x.tile) === mass).sort((a, b) => cityStats(b).shields - cityStats(a).shields)[0];
+    if (waiting && !shipNear && !building && bestPort === c) {
+      const ship = UNITS.filter(d => d.carry && canBuildUnit(ci, d.id, c)).sort((a, b) => b.carry - a.carry)[0];
+      if (ship) return { kind: 'unit', id: ship.id };
+    }
+  }
   if (defs < wantDef) return { kind: 'unit', id: bestUnitFor(ci, 'def', c) };
   const settlers = units.filter(u => UNIT[u.type].flags.has('settle')).length + civCities(ci).filter(x => x !== c && x.prod && x.prod.id === 'settlers').length;
   // plafond : taille de la carte, et pas plus de 2 villes au-delà du seuil de bonheur du régime
@@ -515,7 +530,10 @@ function hasExpansionRoom(ci) {
       if (t.t === 'ocean' || t.t === 'glacier' || t.t === 'mount') continue;
       if (cities.some(x => MAP.dist(x.tile, tile) < 3)) continue;
       const ow = G._owner[tile]; if (ow >= 0 && ow !== ci) continue;
-      if (siteValue(G.tiles, tile) > 60) { v = true; break outer; }
+      // un site sur une autre île n'est utile qu'avec des navires
+      const other = landMass(tile) !== landMass(c.tile);
+      if (other && (!G.civs[ci].techs.includes('maps') || !isCoastal(c.tile))) continue;
+      if (siteValue(G.tiles, tile) > (other ? 40 : 60)) { v = true; break outer; }
     }
   }
   AI_SITE_CACHE[ci] = { key, v };
@@ -535,6 +553,7 @@ function aiPickTech(ci) {
   let best = null, bs = -1;
   for (const t of opts) {
     let s = (TECH_PREF[t.id] || 2) + rand() * 2.5;
+    if (G.opts.land === 'archipel' && (t.id === 'seafaring' || t.id === 'navigation')) s += 5;
     if (atWarWithAnyone(ci) && UNITS.some(u => u.tech === t.id && u.mil)) s += 2 + civ.aggression * 3;
     if (WONDERS.some(w => w.tech === t.id && !G.wonders[w.id])) s += 1;
     s -= t.era * 0.4;
@@ -607,8 +626,13 @@ async function aiTurn(ci) {
 async function aiUnit(u) {
   const def = UNIT[u.type], ci = u.owner, civ = G.civs[ci];
   if (u.carriedBy && !def.sea) { // débarquer si possible
-    const land = MAP.neighbors(u.tile).find(n => isLand(n) && canEnter(u, n));
-    if (land !== undefined) stepUnit(u, land);
+    const goal = u.order && u.order.type === 'sea' ? u.order.target : -1;
+    const lands = MAP.neighbors(u.tile).filter(n => isLand(n) && canEnter(u, n) && (goal < 0 || landMass(n) === landMass(goal)));
+    if (lands.length) {
+      lands.sort((a, b) => MAP.dist(a, goal < 0 ? a : goal) - MAP.dist(b, goal < 0 ? b : goal));
+      stepUnit(u, lands[0]);
+      if (u.order && u.order.type === 'sea') u.order = { type: 'settle', target: u.order.target, since: G.turn };
+    } else u.mv = 0;
     return;
   }
   if (def.flags.has('settle')) return aiSettler(u);
@@ -628,19 +652,80 @@ async function aiSettler(u) {
     if (here > 40 || G.turn > 2) { foundCity(u); return; }
   }
   if (!u.order || u.order.type !== 'settle' || G.turn - (u.order.since || 0) > 15) {
-    const site = findCitySite(u);
-    if (site < 0) { u.order = null; await autoWork(u); return; }
-    u.order = { type: 'settle', target: site, since: G.turn };
+    if (!u.order || u.order.type !== 'sea' || G.turn - (u.order.since || 0) > 25) {
+      const site = findCitySite(u);
+      if (site >= 0) u.order = { type: 'settle', target: site, since: G.turn };
+      else {
+        // plus de place sur notre île : chercher une île à coloniser par la mer
+        const seaSite = G.civs[ci].techs.includes('maps') ? findCitySite(u, true) : -1;
+        if (seaSite < 0) { u.order = null; await autoWork(u); return; }
+        u.order = { type: 'sea', target: seaSite, since: G.turn };
+      }
+    }
   }
-  const tgt = u.order.target;
+  if (u.order.type === 'sea') return aiSettlerSea(u);
+  const tgt = u.order.target, gap = u.order.port ? 3 : AI_CITY_GAP;
   if (u.tile === tgt) {
-    if (canFoundCity(u) && !Object.values(G.cities).some(c => MAP.dist(c.tile, tgt) < AI_CITY_GAP)) { foundCity(u); return; }
+    if (canFoundCity(u) && !Object.values(G.cities).some(c => MAP.dist(c.tile, tgt) < gap)) { foundCity(u); return; }
     u.order = null; return;
   }
   const p = findPath(u, tgt, { avoidDanger: true, maxNodes: 2500 });
   if (!p) { u.order = null; return; }
   await followPath(u, p);
-  if (G.units[u.id] && u.tile === tgt && canFoundCity(u) && !Object.values(G.cities).some(c => MAP.dist(c.tile, tgt) < AI_CITY_GAP)) foundCity(u);
+  if (G.units[u.id] && u.tile === tgt && canFoundCity(u) && !Object.values(G.cities).some(c => MAP.dist(c.tile, tgt) < gap)) foundCity(u);
+}
+
+// colon en attente de traversée : rejoindre un port, embarquer sur un navire disponible
+async function aiSettlerSea(u) {
+  const ci = u.owner, mass = landMass(u.tile);
+  const ports = civCities(ci).filter(c => isCoastal(c.tile) && landMass(c.tile) === mass)
+    .sort((a, b) => MAP.dist(a.tile, u.tile) - MAP.dist(b.tile, u.tile));
+  const port = ports[0];
+  if (!port) {
+    // aucune ville côtière sur cette île : fonder d'abord un port sur la côte (écart réduit à 3 cases)
+    const coast = MAP.inRadius(u.tile, 6).filter(t => isLand(t) && landMass(t) === mass && isCoastal(t) && G.tiles[t].t !== 'glacier'
+      && !Object.values(G.cities).some(c => MAP.dist(c.tile, t) < 3) && !unitsAt(t).some(x => x.owner !== ci))
+      .sort((a, b) => siteValue(G.tiles, b) - siteValue(G.tiles, a))[0];
+    if (coast == null) { u.order = null; return autoWork(u); }
+    u.order = { type: 'settle', target: coast, since: G.turn, port: true };
+    if (u.tile === coast) { if (canFoundCity(u)) foundCity(u); return; }
+    const p = findPath(u, coast, { avoidDanger: true, maxNodes: 2000 }); if (p) await followPath(u, p);
+    if (G.units[u.id] && u.tile === coast && canFoundCity(u)) foundCity(u);
+    return;
+  }
+  if (u.tile !== port.tile) {
+    const p = findPath(u, port.tile, { avoidDanger: true, maxNodes: 2000 });
+    if (!p) { u.order = null; return; }
+    await followPath(u, p);
+    if (!G.units[u.id] || u.tile !== port.tile) return;
+  }
+  const ship = boardableShip(u, u.tile);
+  if (ship) { u.carriedBy = ship.id; u.sentry = 1; ship.ferry = { target: u.order.target }; u.mv = 0; return; }
+  port.wantShip = G.turn; u.mv = 0;
+}
+// côte de destination : case de mer voisine de l'île visée, au plus près du site
+function landingTile(ship, target) {
+  const mass = landMass(target);
+  let best = -1, bd = 1e9;
+  for (const t of MAP.inRadius(target, 3)) {
+    if (G.tiles[t].t !== 'ocean') continue;
+    if (!MAP.neighbors(t).some(n => isLand(n) && landMass(n) === mass)) continue;
+    if (unitsAt(t).some(x => x.owner !== ship.owner)) continue;
+    const d = MAP.dist(t, target) * 3 + MAP.dist(t, ship.tile) * 0.2 + (isDeep(t) && UNIT[ship.type].flags.has('coast') ? 6 : 0);
+    if (d < bd) { bd = d; best = t; }
+  }
+  return best;
+}
+// avancer un navire sur un trajet, sans finir le tour en haute mer s'il s'agit d'une trirème
+async function sailPath(u, path) {
+  for (const n of path) {
+    if (!G.units[u.id] || u.mv <= 0) return;
+    const cost = Math.min(moveCost(u, u.tile, n), maxMoves(u));
+    if (UNIT[u.type].flags.has('coast') && !hasWonder(u.owner, 'lighthouse') && u.mv - cost <= 0 && isDeep(n) && !isDeep(u.tile)) { u.mv = 0; return; }
+    const r = stepUnit(u, n);
+    if (r !== 'moved') return;
+    await animWait();
+  }
 }
 
 function nearestOwnCity(ci, tile) {
@@ -760,6 +845,26 @@ async function aiShip(u) {
   // attaquer des navires ennemis adjacents
   if (def.a > 0 && await aiOpportunisticAttack(u, 0.6)) return;
   if (!G.units[u.id]) return;
+  if (def.carry) {
+    const cargo = cargoOf(u);
+    const pax = cargo.find(x => x.order && x.order.type === 'sea');
+    if (pax) {
+      const land = landingTile(u, pax.order.target);
+      if (land >= 0 && land !== u.tile) { const p = findPath(u, land, { maxNodes: 4000 }); if (p) { await sailPath(u, p); return; } }
+      u.mv = 0; return;
+    }
+    // un port attend un navire ?
+    const waiting = civCities(ci).filter(c => c.wantShip && G.turn - c.wantShip < 6 && isCoastal(c.tile))
+      .filter(c => !civUnits(ci).some(s => s !== u && UNIT[s.type].carry && (s.tile === c.tile || (s.ferryTo === c.id))))
+      .sort((a, b) => MAP.dist(a.tile, u.tile) - MAP.dist(b.tile, u.tile))[0];
+    if (waiting) {
+      u.ferryTo = waiting.id;
+      if (u.tile === waiting.tile) { u.mv = 0; return; }
+      const p = findPath(u, waiting.tile, { maxNodes: 4000 });
+      if (p) { await sailPath(u, p); return; }
+    }
+    u.ferryTo = 0;
+  }
   if (def.flags.has('coast') || def.carry) {
     const ok = await autoExplore(u);
     if (!ok) { const c = nearestOwnCity(ci, u.tile); if (c && c.tile !== u.tile) { const p = findPath(u, c.tile); if (p) await followPath(u, p); } else u.mv = 0; }

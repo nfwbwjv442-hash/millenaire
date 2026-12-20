@@ -103,7 +103,8 @@ const UI = {
       h('div', { class: 'u-info' },
         h('b', null, d.name, u.vet ? h('span', { class: 'vet' }, ' ★ vétéran') : ''),
         h('small', null, `⚔ ${d.a}  🛡 ${d.d}  👣 ${mvTxt}  ❤ ${u.hp}/${d.hp}`),
-        h('small', { class: 'dim' }, TERRAIN[t.t].name + (t.river ? ', rivière' : '') + (t.rail ? ', voie ferrée' : t.road ? ', route' : '') + (home ? ' · 🏠 ' + home.name : '') + (u.work ? ` · travaux ${u.work.prog}/${workTime(u.work.kind, t.t, t, u.owner, u.tile)}` : ''))),
+        atRisk(u) ? h('small', { class: 'warn' }, '⚠️ Haute mer : 60 % de naufrage en fin de tour') : null,
+        h('small', { class: 'dim' }, (t.t === 'ocean' ? (t.shallow ? 'Hauts-fonds' : 'Haute mer') : TERRAIN[t.t].name) + (t.river ? ', rivière' : '') + (t.rail ? ', voie ferrée' : t.road ? ', route' : '') + (home ? ' · 🏠 ' + home.name : '') + (u.work ? ` · travaux ${u.work.prog}/${workTime(u.work.kind, t.t, t, u.owner, u.tile)}` : ''))),
     ));
     const acts = h('div', { class: 'actions' });
     for (const a of this.unitActions(u)) {
@@ -220,6 +221,7 @@ const UI = {
     await R.waitAnims();
     this.busy = false;
     if (r === 'blocked') { SFX.play('error'); this.explainBlocked(u, to); }
+    if (r === 'moved' && G.units[u.id] && atRisk(u)) this.toast('Haute mer ! Une trirème qui finit son tour hors des hauts-fonds a 60 % de risque de sombrer.', '🌊', u.tile, 4500);
     if (r === 'nomoves') SFX.play('error');
     this.updateHud();
     if (!G.units[u.id] || u.mv <= 0) setTimeout(() => this.selectUnit(this.nextUnit(false, u.id)), 160);
@@ -230,7 +232,6 @@ const UI = {
     if (!d.sea && t.t === 'ocean') this.toast('Il faut un navire avec de la place pour prendre la mer.', '🌊');
     else if (d.sea && t.t !== 'ocean') this.toast('Un navire ne peut entrer que dans vos villes côtières.', '⚓');
     else if (ow >= 0 && ow !== u.owner && G.civs[u.owner].rel[ow] === 'peace') this.toast(`Le traité avec les ${G.civs[ow].name} interdit à vos troupes d’entrer sur leur territoire.`, '📜');
-    else if (d.flags.has('coast')) this.toast('Les trirèmes doivent longer les côtes.', '🛶');
     else this.toast('Déplacement impossible.', '⛔');
   },
   async setGoto(u, target, run = true) {
@@ -445,7 +446,7 @@ const UI = {
       } });
     }
     buttons.push({ label: 'OK', primary: true });
-    this.modal({ title: def.name, body: h('div', null, ...lines), buttons, small: true });
+    this.modal({ title: t.t === 'ocean' ? (t.shallow ? 'Hauts-fonds' : 'Haute mer') : def.name, body: h('div', null, ...lines), buttons, small: true });
   },
 
   // ============================================================== tours
@@ -713,6 +714,7 @@ const UI = {
     EV.on('disorder', c => this.toast(`Désordre civil à ${c.name} ! Production et commerce bloqués.`, '🔥', c.tile, 5000));
     EV.on('orderRestored', c => this.toast(`L’ordre est rétabli à ${c.name}.`, '🕊️', c.tile));
     EV.on('famine', (c, settler) => c.owner === G.human && this.toast(settler ? `Famine à ${c.name} : des colons ont été perdus.` : `Famine à ${c.name} : la population diminue.`, '🥀', c.tile));
+    EV.on('shipLost', (u, cargo) => { if (u.owner === G.human) { SFX.play('lose'); this.toast(`Naufrage ! Votre ${UNIT[u.type].name} a sombré en haute mer` + (cargo ? ` avec ${plural(cargo, 'unité')} à bord.` : '.'), '🌊', u.tile, 6000); this.report.push({ icon: '🌊', text: `Naufrage : ${UNIT[u.type].name} perdue en haute mer` + (cargo ? ` (${plural(cargo, 'unité')} à bord)` : ''), tile: u.tile, bad: true, city: false }); } });
     EV.on('governor', c => this.toast(`${c.name} allait souffrir de la famine : répartition automatique rétablie.`, '🌾', c.tile, 4500));
     EV.on('needAqueduct', c => this.toast(`${c.name} a besoin d’un ${c.size >= 16 ? 'réseau d’égouts' : 'aqueduc'} pour grandir.`, '🚰', c.tile));
     EV.on('cantBuildSettlers', c => this.toast(`${c.name} doit atteindre 2 habitants pour former des colons.`, '🏕️', c.tile));
@@ -862,7 +864,7 @@ const UI = {
     for (const [t, sx, sy] of tiles) {
       if (!known[t]) { x.fillStyle = '#000'; continue; }
       const tt = G.tiles[t];
-      let key = tt.t; if (key === 'ocean' && MAP.neighbors(t).some(j => G.tiles[j].t !== 'ocean')) key = 'shallow';
+      let key = tt.t; if (key === 'ocean' && tt.shallow) key = 'shallow';
       const v = (hash2(t, 1, 7) * 4) | 0;
       x.drawImage(R.sprites[key + v], sx - (TW / 2 + 2) * z, sy - (HEAD + TH / 2 + 2) * z, (TW + 4) * z, (TH + HEAD + 4) * z);
       if (tt.sp >= 0) { const e = R.emojiSprite(TERRAIN[tt.t].sp[tt.sp].icon, 40), s = 13 * z; x.drawImage(e, sx + 12 * z - s / 2, sy - 6 * z - s / 2, s, s); }

@@ -29,7 +29,8 @@ function newGame(opts) {
   let tiles, starts;
   for (let attempt = 0; attempt < 8; attempt++) {
     tiles = generateMap({ W: sz.W, H: sz.H, seed: seed + attempt * 101, landPct, mode: opts.land || 'continents', civs: rivals + 1 });
-    starts = pickStarts(tiles, rivals + 1, seed + attempt);
+    // archipels : une île de départ par peuple, préparée par generateMap
+    starts = MAP.genStarts && MAP.genStarts.length >= rivals + 1 ? MAP.genStarts.slice(0, rivals + 1) : pickStarts(tiles, rivals + 1, seed + attempt);
     if (starts.length === rivals + 1) break;
   }
   G = {
@@ -93,6 +94,7 @@ function initRuntime() {
   G._owner = new Int16Array(G.W * G.H).fill(-1);
   G._vis = G.civs.map(() => new Uint8Array(G.W * G.H));
   G._visDirty = G.civs.map(() => true);
+  G._mass = null;
   for (const u of Object.values(G.units)) gridAdd(u);
   for (const c of Object.values(G.cities)) G._cgrid[c.tile] = c.id;
 }
@@ -102,10 +104,10 @@ function initRuntime() {
 // ---------------------------------------------------------------------------
 function serialize() {
   const o = { ...G };
-  delete o._ugrid; delete o._cgrid; delete o._owner; delete o._vis; delete o._visDirty;
+  delete o._ugrid; delete o._cgrid; delete o._owner; delete o._vis; delete o._visDirty; delete o._mass;
   o.civs = G.civs.map(c => ({ ...c, known: b64enc(c.known) }));
   const keys = Object.keys(TERRAIN);
-  o.tiles = G.tiles.map(t => [keys.indexOf(t.t), t.sp, t.river, t.riverTo, t.road, t.irr, t.mine, t.hut, t.rail || 0, t.farm || 0]);
+  o.tiles = G.tiles.map(t => [keys.indexOf(t.t), t.sp, t.river, t.riverTo, t.road, t.irr, t.mine, t.hut, t.rail || 0, t.farm || 0, t.shallow ? 1 : 0]);
   o.tilesPacked = 1;
   o.rng = RNG.state ? RNG.state() : null; // le hasard reprend au même point après un rechargement
   return JSON.stringify(o);
@@ -114,13 +116,15 @@ function deserialize(s) {
   const o = JSON.parse(s);
   if (o.tilesPacked) {
     const keys = Object.keys(TERRAIN);
-    o.tiles = o.tiles.map(a => ({ t: keys[a[0]], sp: a[1], river: a[2], riverTo: a[3], road: a[4], irr: a[5], mine: a[6], hut: a[7], rail: a[8] || 0, farm: a[9] || 0 }));
+    o.tiles = o.tiles.map(a => ({ t: keys[a[0]], sp: a[1], river: a[2], riverTo: a[3], road: a[4], irr: a[5], mine: a[6], hut: a[7], rail: a[8] || 0, farm: a[9] || 0, shallow: a[10] }));
     delete o.tilesPacked;
   }
   if (o.rng != null) RNG = mulberry32(o.rng);
   delete o.rng;
   G = o;
   G.civs.forEach(c => { c.known = b64dec(c.known, G.W * G.H); });
+  // hauts-fonds (depuis 3.3) : absents des anciennes sauvegardes → cases d'océan côtières
+  if (G.tiles.some(t => t.shallow == null)) { MAP.init(G.W, G.H); G.tiles.forEach((t, i) => { if (t.shallow == null) t.shallow = t.t === 'ocean' && MAP.neighbors(i).some(j => G.tiles[j].t !== 'ocean') ? 1 : 0; }); }
   // réparation des anciennes sauvegardes : passagers restés sur place quand leur navire est parti
   for (const u of Object.values(G.units)) {
     if (!u.carriedBy) continue;
@@ -230,6 +234,23 @@ function civUnits(ci) { return Object.values(G.units).filter(u => u.owner === ci
 function civCities(ci) { return Object.values(G.cities).filter(c => c.owner === ci); }
 function tileOwner(tile) { return G._owner[tile]; }
 function isLand(tile) { return G.tiles[tile].t !== 'ocean'; }
+// identifiant de masse terrestre (île / continent), calculé une fois par partie
+function landMass(tile) {
+  if (!G._mass) {
+    const m = new Int32Array(MAP.N).fill(-1); let id = 0;
+    for (let s = 0; s < MAP.N; s++) {
+      if (m[s] >= 0 || !isLand(s)) continue;
+      const q = [s]; m[s] = id;
+      while (q.length) { const c = q.pop(); for (const n of MAP.neighbors(c)) if (m[n] < 0 && isLand(n)) { m[n] = id; q.push(n); } }
+      id++;
+    }
+    G._mass = m;
+  }
+  return G._mass[tile];
+}
+// trirème : fragile hors des hauts-fonds
+function isDeep(tile) { const t = G.tiles[tile]; return t.t === 'ocean' && !t.shallow; }
+function atRisk(u) { return UNIT[u.type].flags.has('coast') && isDeep(u.tile) && !hasWonder(u.owner, 'lighthouse'); }
 
 // ---------------------------------------------------------------------------
 // Visibilité
@@ -456,7 +477,6 @@ function canEnter(u, to, forPath = false) {
   if (others.length) return false;
   if (def.sea) {
     if (tt.t !== 'ocean' && !(city && city.owner === u.owner)) return false;
-    if (def.flags.has('coast') && tt.t === 'ocean' && !MAP.neighbors(to).some(j => G.tiles[j].t !== 'ocean')) return false;
     return true;
   }
   if (tt.t === 'ocean') {
@@ -1392,8 +1412,9 @@ function startTurnUnits(ci) {
     u.mv = maxMoves(u); u.railSteps = 0;
     if (u.work) u.mv = 0;
     u.done = false;
-    // trirème perdue en haute mer
-    if (d.flags.has('coast') && G.tiles[u.tile].t === 'ocean' && !MAP.neighbors(u.tile).some(j => G.tiles[j].t !== 'ocean') && rand() < 0.5) {
+    // trirème qui finit son tour en haute mer : 60 % de risque de naufrage (aucun sur les hauts-fonds ; Phare = aucun risque)
+    if (atRisk(u) && rand() < 0.6) {
+      EV.emit('shipLost', u, cargoOf(u).length);
       killUnit(u, 'lost');
     }
   }

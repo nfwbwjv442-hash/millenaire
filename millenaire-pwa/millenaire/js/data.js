@@ -1,6 +1,6 @@
 'use strict';
 // Version du jeu : affichée sur l'écran titre, reprise dans le nom du cache (sw.js) et du zip de mise à jour
-const GAME_VERSION = '3.2';
+const GAME_VERSION = '3.3';
 // ============================================================================
 //  MILLÉNAIRE — données de règles
 // ============================================================================
@@ -209,7 +209,7 @@ const WONDERS_RAW = [
   ['pyramids',   'Pyramides',              180, 'bronze',      '+25 % de production dans la ville.', '🔺'],
   ['gardens',    'Jardins suspendus',      180, 'pottery',     '+1 citoyen content dans chaque ville (+1 de plus ici).', '🌿'],
   ['colossus',   'Colosse',                160, 'bronze',      '+1 commerce sur chaque case d’océan de la ville.', '🗿'],
-  ['lighthouse', 'Phare d’Alexandrie',     160, 'maps',        'Tous vos navires gagnent +1 mouvement et sont vétérans.', '🗼'],
+  ['lighthouse', 'Phare d’Alexandrie',     160, 'maps',        'Vos trirèmes ne craignent plus la haute mer et gagnent +1 mouvement ; vos navires sont vétérans.', '🗼'],
   ['greatwall',  'Grande Muraille',        220, 'construction','Effet de remparts dans toutes vos villes.', '🏯'],
   ['library_w',  'Grande Bibliothèque',    220, 'literacy',    'Vous recevez toute technologie connue de 2 autres civilisations.', '📜'],
   ['oracle',     'Temple d’Artémis',       200, 'mysticism',   'Double l’effet des temples dans toutes vos villes.', '🏺'],

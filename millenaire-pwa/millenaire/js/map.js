@@ -155,7 +155,8 @@ function generateMap(opts) {
   const N = W * H;
   const noise = makeNoise(seed), noise2 = makeNoise(seed + 77), noise3 = makeNoise(seed + 991);
   const elev = new Float32Array(N), temp = new Float32Array(N), wet = new Float32Array(N);
-  const blobs = mode === 'archipel' || mode === 'continents';
+  // archipels : petites îles construites une à une (buildIslands) ; continents : masses de terre
+  const blobs = mode === 'continents';
   const centers = blobs ? placeLandmasses(mode, civs, seed) : [];
   const owner = new Int16Array(N).fill(-1), relief = new Float32Array(N);
   const R = W / (2 * Math.PI); // rayon du cylindre (en cases)
@@ -182,14 +183,19 @@ function generateMap(opts) {
     e -= Math.pow(lat, 3) * 0.35; // moins de terres aux pôles
     elev[i] = e;
     temp[i] = 1 - lat + (noise2(cx * 0.12, y * 0.12, cz * 0.12, 3) - 0.5) * 0.35;
-    wet[i] = noise3(cx * 0.11 + 5, y * 0.11 + 3, cz * 0.11, 4);
+    const fq = mode === 'archipel' ? 2.4 : 1; // îles : climat plus varié
+    wet[i] = noise3(cx * 0.11 * fq + 5, y * 0.11 * fq + 3, cz * 0.11 * fq, 4);
   }
   // seuil pour % de terres
   const sorted = Array.from(elev).sort((a, b) => a - b);
   const sea = sorted[Math.floor(N * (1 - landPct))];
-  const landVals = blobs ? Array.from(relief).filter((v, i) => elev[i] >= sea).sort((a, b) => a - b) : sorted.slice(Math.floor(N * (1 - landPct)));
-  const mountT = landVals[Math.floor(landVals.length * 0.92)];
-  const hillT = landVals[Math.floor(landVals.length * 0.80)];
+  const rndA = mulberry32(seed ^ 0x9e3779b9);
+  const islands = mode === 'archipel' ? buildIslands(W, H, elev, rndA, civs, landPct) : null;
+  const land = islands ? islands.mask : Uint8Array.from(elev, e => e >= sea ? 1 : 0);
+  const landVals = Array.from(blobs ? relief : elev).filter((v, i) => land[i]).sort((a, b) => a - b);
+  const mountT = landVals[Math.floor(landVals.length * (islands ? 0.95 : 0.92))];
+  const hillT = landVals[Math.floor(landVals.length * (islands ? 0.84 : 0.80))];
+  const lowT = landVals[Math.floor(landVals.length * 0.12)];
 
   const tiles = new Array(N);
   for (let i = 0; i < N; i++) {
@@ -197,19 +203,19 @@ function generateMap(opts) {
     const r = MAP.row(i);
     let ter;
     const rv = blobs ? relief[i] : e;
-    if (e < sea) ter = 'ocean';
+    if (!land[i]) ter = 'ocean';
     else if (rv >= mountT) ter = 'mount';
     else if (rv >= hillT) ter = t < 0.18 ? 'tundra' : 'hills';
     else if (t < 0.1) ter = 'glacier';
     else if (t < 0.22) ter = w > 0.55 ? 'forest' : 'tundra';
     else if (t > 0.78 && w < 0.42) ter = 'desert';
     else if (t > 0.74 && w > 0.6) ter = 'jungle';
-    else if (w > 0.66 && e < sea + 0.025) ter = 'swamp';
+    else if (w > 0.66 && (blobs ? e < sea + 0.025 : e < lowT)) ter = 'swamp';
     else if (w > 0.58) ter = 'forest';
     else if (t > 0.62 && w < 0.36) ter = 'desert';
     else ter = w > 0.47 ? 'grass' : 'plains';
     if (r <= 1 || r >= H - 2) ter = (r === 0 || r === H - 1 || chance(0.6)) ? 'glacier' : (ter === 'ocean' ? 'ocean' : 'tundra');
-    tiles[i] = { t: ter, sp: -1, river: 0, riverTo: -1, road: 0, irr: 0, mine: 0, hut: 0 };
+    tiles[i] = { t: ter, sp: -1, river: 0, riverTo: -1, road: 0, irr: 0, mine: 0, hut: 0, shallow: 0 };
   }
   // lissage : supprimer les cases d'océan isolées dans les terres, et petits bruits
   for (let i = 0; i < N; i++) {
@@ -224,7 +230,7 @@ function generateMap(opts) {
       for (const j of MAP.neighbors(i)) if (tiles[j].t !== 'ocean' && owner[j] !== owner[i] && owner[i] > owner[j]) { tiles[i].t = 'ocean'; break; }
     }
   }
-  LAST_ISLANDS = mode === 'archipel' ? owner : null;
+  LAST_ISLANDS = islands ? islands.owner : null;
   // rivières : depuis collines/montagnes vers la mer
   const sources = [];
   for (let i = 0; i < N; i++) if ((tiles[i].t === 'hills' || tiles[i].t === 'mount') && wet[i] > 0.45) sources.push(i);
@@ -257,13 +263,44 @@ function generateMap(opts) {
       }
     }
   }
+  // hauts-fonds : le long des côtes, sur les plateaux peu profonds, et en bancs reliant des îles proches
+  for (let i = 0; i < N; i++) {
+    if (tiles[i].t !== 'ocean') continue;
+    if (MAP.neighbors(i).some(j => tiles[j].t !== 'ocean')) tiles[i].shallow = 1;
+    else if (mode !== 'archipel' && elev[i] > sea - 0.018) tiles[i].shallow = 1;
+  }
+  if (islands) {
+    const list = islands.list;
+    for (let p = 0; p < list.length; p++) for (let q = p + 1; q < list.length; q++) {
+      let bd = 1e9, ba = -1, bb = -1;
+      for (const x of list[p]) for (const y of list[q]) { const d = MAP.dist(x, y); if (d < bd) { bd = d; ba = x; bb = y; } }
+      if (bd > 7 || rndA() > 0.5) continue;
+      // banc de sable sinueux de ba vers bb
+      let cur = ba, guard = 0;
+      while (MAP.dist(cur, bb) > 1 && guard++ < 20) {
+        const opts2 = MAP.neighbors(cur).filter(n => MAP.dist(n, bb) < MAP.dist(cur, bb));
+        cur = opts2[Math.floor(rndA() * opts2.length)];
+        if (tiles[cur].t === 'ocean') {
+          tiles[cur].shallow = 1;
+          if (rndA() < 0.35) { const side = MAP.neighbors(cur).filter(n => tiles[n].t === 'ocean'); if (side.length) tiles[side[Math.floor(rndA() * side.length)]].shallow = 1; }
+        }
+      }
+    }
+    // quelques hauts-fonds isolés au large
+    for (let i = 0; i < N; i++) if (tiles[i].t === 'ocean' && rndA() < 0.005) for (const j of MAP.inRadius(i, 1)) if (tiles[j].t === 'ocean' && rndA() < 0.6) tiles[j].shallow = 1;
+  }
+  MAP.genStarts = islands ? islands.startIslands.map(isl => {
+    let best = isl[0], bv = -1e9;
+    // sur la côte (pour pouvoir construire des navires), sur une bonne terre
+    for (const t of isl) { const ty = tiles[t].t; if (ty === 'ocean' || ty === 'mount' || ty === 'glacier') continue; const coast = MAP.neighbors(t).some(j => tiles[j].t === 'ocean'); const v = siteValue(tiles, t) + (ty === 'grass' || ty === 'plains' ? 8 : 0) + (coast ? 40 : 0); if (v > bv) { bv = v; best = t; } }
+    return best;
+  }) : null;
   // ressources spéciales (motif pseudo-régulier comme dans les classiques)
   for (let i = 0; i < N; i++) {
     const ti = tiles[i], def = TERRAIN[ti.t];
     if (!def.sp) continue;
     if (ti.t === 'ocean') {
-      const coastal = MAP.neighbors(i).some(j => tiles[j].t !== 'ocean');
-      if (!coastal) continue;
+      if (!ti.shallow) continue;
       if (hash2(i, 3, seed) < 0.12) ti.sp = hash2(i, 5, seed) < 0.6 ? 0 : 1;
     } else if (hash2(i, 7, seed) < 0.085) ti.sp = Math.floor(hash2(i, 9, seed) * def.sp.length);
   }
@@ -273,6 +310,59 @@ function generateMap(opts) {
     if (ti.t !== 'ocean' && ti.t !== 'glacier' && hash2(i, 13, seed) < 0.022) ti.hut = 1;
   }
   return tiles;
+}
+
+// Archipels : de petites îles (2 ou 3 villes au plus), séparées par au moins 3 cases de mer.
+// Les premières îles, plus grandes et bien espacées, accueillent les civilisations.
+function buildIslands(W, H, elev, rnd, nStarts, landPct) {
+  const N = W * H, mask = new Uint8Array(N), owner = new Int16Array(N).fill(-1);
+  const list = [], startIslands = [];
+  const GAP = 3;
+  const okRow = t => { const r = MAP.row(t); return r >= 3 && r <= H - 4; };
+  const free = (t, id) => { if (!okRow(t) || owner[t] >= 0) return false; for (const j of MAP.inRadius(t, GAP)) if (owner[j] >= 0 && owner[j] !== id) return false; return true; };
+  const grow = (seedTile, size) => {
+    const id = list.length, tiles = [seedTile];
+    owner[seedTile] = id; mask[seedTile] = 1;
+    let frontier = MAP.neighbors(seedTile);
+    let guard = 0;
+    while (tiles.length < size && frontier.length && guard++ < 500) {
+      // préférer les cases hautes et compactes
+      let bi = -1, bs = -1e9;
+      for (let k = 0; k < frontier.length; k++) {
+        const t = frontier[k]; if (!free(t, id)) continue;
+        const nb = MAP.neighbors(t).filter(j => owner[j] === id).length;
+        const sc = elev[t] * 2 + nb * 0.35 + rnd() * 0.9;
+        if (sc > bs) { bs = sc; bi = k; }
+      }
+      if (bi < 0) break;
+      const t = frontier[bi]; frontier.splice(bi, 1);
+      owner[t] = id; mask[t] = 1; tiles.push(t);
+      for (const n of MAP.neighbors(t)) if (owner[n] < 0 && !frontier.includes(n)) frontier.push(n);
+    }
+    list.push(tiles);
+    return tiles;
+  };
+  // îles de départ, réparties sur la carte
+  let minD = Math.floor(Math.sqrt(N / Math.max(1, nStarts)) * 0.6);
+  const centers = [];
+  for (let tries = 0; centers.length < nStarts && tries < 6000; tries++) {
+    if (tries % 1000 === 999) minD = Math.max(8, minD - 2);
+    const t = Math.floor(rnd() * N); const r = MAP.row(t);
+    if (r < 8 || r > H - 9) continue;
+    if (centers.every(c => MAP.dist(c, t) >= minD)) centers.push(t);
+  }
+  for (const c of centers) startIslands.push(grow(c, 20 + Math.floor(rnd() * 5)));
+  // autres îles jusqu'à la proportion de terres voulue
+  let landCount = list.reduce((a, l) => a + l.length, 0);
+  const target = N * landPct * 0.85;
+  for (let tries = 0; landCount < target && tries < 4000; tries++) {
+    const t = Math.floor(rnd() * N);
+    if (!free(t, -2)) continue;
+    if (MAP.inRadius(t, GAP + 1).some(j => owner[j] >= 0)) continue;
+    const size = rnd() < 0.25 ? 3 + Math.floor(rnd() * 4) : 8 + Math.floor(rnd() * 11);
+    landCount += grow(t, size).length;
+  }
+  return { mask, owner, list, startIslands };
 }
 
 // Calcul d'une « valeur de site » pour fonder une ville

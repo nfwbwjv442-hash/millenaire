@@ -5,7 +5,7 @@
 const TW = 64, TH = 32, HEAD = 18, SS = 3; // taille tuile, marge haute des sprites, sur-échantillonnage
 
 const TER_COL = {
-  ocean: ['#1f4f7d', '#23598a'], shallow: ['#2f7aa6', '#3687b3'],
+  ocean: ['#173f6a', '#1c4a7a'], shallow: ['#3a93bf', '#48a5cc'],
   grass: ['#5f9d3c', '#6aa843'], plains: ['#a4a24c', '#b2ae55'], desert: ['#dcbd7a', '#e6ca8a'],
   tundra: ['#8e9b80', '#9aa78b'], glacier: ['#e3edf3', '#f2f7fa'], forest: ['#4d8434', '#558f39'],
   jungle: ['#3f7b2d', '#478633'], swamp: ['#5f7a4c', '#678452'], hills: ['#8d9a4f', '#9aa657'],
@@ -627,13 +627,8 @@ const R = {
       x.beginPath(); x.moveTo(sx, sy - hsz / 2); x.lineTo(sx + tsz / 2, sy); x.lineTo(sx, sy + hsz / 2); x.lineTo(sx - tsz / 2, sy); x.closePath(); x.stroke();
     }
   },
-  isShallow(i) {
-    if (!this._shallow || this._shallowFor !== G.tiles) {
-      this._shallow = new Uint8Array(MAP.N); this._shallowFor = G.tiles;
-      for (let k = 0; k < MAP.N; k++) this._shallow[k] = G.tiles[k].t === 'ocean' && MAP.neighbors(k).some(j => G.tiles[j].t !== 'ocean') ? 1 : 0;
-    }
-    return this._shallow[i] === 1;
-  },
+  // hauts-fonds : propriété de la case (t.shallow), générée avec la carte
+  isShallow(i) { return G.tiles[i].t === 'ocean' && !!G.tiles[i].shallow; },
   // décalage (en px monde) du centre de i vers le milieu de l'arête vers n
   dirOffset(i, n) {
     const d = MAP.delta(i, n); if (!d) return [0, 0];
@@ -753,7 +748,7 @@ const R = {
       const r = MAP.row(i), c = MAP.col(i);
       let col = [7, 10, 14];
       if (known[i]) {
-        col = rgb[G.tiles[i].t];
+        col = G.tiles[i].shallow ? [52, 128, 176] : rgb[G.tiles[i].t];
         const ow = G._owner[i];
         if (ow >= 0) { const cc = civRgb[ow]; col = [col[0] * 0.5 + cc[0] * 0.5, col[1] * 0.5 + cc[1] * 0.5, col[2] * 0.5 + cc[2] * 0.5]; }
         const cit = cityAt(i); if (cit) col = [255, 255, 255];
