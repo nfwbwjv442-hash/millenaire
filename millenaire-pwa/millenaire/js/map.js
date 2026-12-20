@@ -289,11 +289,14 @@ function generateMap(opts) {
     // quelques hauts-fonds isolés au large
     for (let i = 0; i < N; i++) if (tiles[i].t === 'ocean' && rndA() < 0.005) for (const j of MAP.inRadius(i, 1)) if (tiles[j].t === 'ocean' && rndA() < 0.6) tiles[j].shallow = 1;
   }
+  // île de départ : au moins 3 emplacements de ville espacés de 4 cases ; départ sur la côte, sur l'un d'eux
   MAP.genStarts = islands ? islands.startIslands.map(isl => {
-    let best = isl[0], bv = -1e9;
-    // sur la côte (pour pouvoir construire des navires), sur une bonne terre
-    for (const t of isl) { const ty = tiles[t].t; if (ty === 'ocean' || ty === 'mount' || ty === 'glacier') continue; const coast = MAP.neighbors(t).some(j => tiles[j].t === 'ocean'); const v = siteValue(tiles, t) + (ty === 'grass' || ty === 'plains' ? 8 : 0) + (coast ? 40 : 0); if (v > bv) { bv = v; best = t; } }
-    return best;
+    let lay = islandLayout(tiles, isl);
+    if (lay.length < 3) { // montagnes ou glaciers mal placés : on les adoucit
+      for (const t of isl) if (tiles[t].t === 'mount') tiles[t].t = 'hills'; else if (tiles[t].t === 'glacier') tiles[t].t = 'tundra';
+      lay = islandLayout(tiles, isl);
+    }
+    return lay[0] ?? isl[0];
   }) : null;
   // ressources spéciales (motif pseudo-régulier comme dans les classiques)
   for (let i = 0; i < N; i++) {
@@ -318,12 +321,26 @@ function buildIslands(W, H, elev, rnd, nStarts, landPct) {
   const N = W * H, mask = new Uint8Array(N), owner = new Int16Array(N).fill(-1);
   const list = [], startIslands = [];
   const GAP = 3;
-  const okRow = t => { const r = MAP.row(t); return r >= 3 && r <= H - 4; };
+  const okRow = t => { const r = MAP.row(t); return r >= 4 && r <= H - 5; }; // loin de la banquise (rangées 0-1) pour ne pas s'y souder
   const free = (t, id) => { if (!okRow(t) || owner[t] >= 0) return false; for (const j of MAP.inRadius(t, GAP)) if (owner[j] >= 0 && owner[j] !== id) return false; return true; };
-  const grow = (seedTile, size) => {
+  const grow = (seedTile, size, extra = []) => {
     const id = list.length, tiles = [seedTile];
     owner[seedTile] = id; mask[seedTile] = 1;
     let frontier = MAP.neighbors(seedTile);
+    // germes secondaires (îles de départ) : l'île s'allonge pour loger 3 villes
+    // chaque germe est relié au centre par une bande de terre (l'île reste d'un seul tenant)
+    const seeds = [seedTile];
+    for (const e of extra) {
+      if (e < 0) continue;
+      let cur = seedTile;
+      while (cur !== e) {
+        const nx = MAP.neighbors(cur).filter(n => MAP.dist(n, e) < MAP.dist(cur, e)).sort((x, y) => elev[y] - elev[x])[0];
+        if (nx == null || (owner[nx] !== id && !free(nx, id))) break;
+        if (owner[nx] !== id) { owner[nx] = id; mask[nx] = 1; tiles.push(nx); for (const n of MAP.neighbors(nx)) if (owner[n] < 0 && !frontier.includes(n)) frontier.push(n); }
+        cur = nx;
+      }
+      if (cur !== seedTile) seeds.push(cur);
+    }
     let guard = 0;
     while (tiles.length < size && frontier.length && guard++ < 500) {
       // préférer les cases hautes et compactes
@@ -331,7 +348,8 @@ function buildIslands(W, H, elev, rnd, nStarts, landPct) {
       for (let k = 0; k < frontier.length; k++) {
         const t = frontier[k]; if (!free(t, id)) continue;
         const nb = MAP.neighbors(t).filter(j => owner[j] === id).length;
-        const sc = elev[t] * 2 + nb * 0.35 + rnd() * 0.9;
+        const near = seeds.length > 1 ? Math.min(...seeds.map(s0 => MAP.dist(s0, t))) * 0.5 : 0;
+        const sc = elev[t] * 2 + nb * 0.35 + rnd() * 0.9 - near;
         if (sc > bs) { bs = sc; bi = k; }
       }
       if (bi < 0) break;
@@ -343,15 +361,27 @@ function buildIslands(W, H, elev, rnd, nStarts, landPct) {
     return tiles;
   };
   // îles de départ, réparties sur la carte
-  let minD = Math.floor(Math.sqrt(N / Math.max(1, nStarts)) * 0.6);
+  // assez loin les unes des autres pour qu'une île de ~35 cases + 3 cases de mer tienne autour de chaque départ
+  let minD = Math.max(15, Math.floor(Math.sqrt(N / Math.max(1, nStarts)) * 0.7));
   const centers = [];
-  for (let tries = 0; centers.length < nStarts && tries < 6000; tries++) {
-    if (tries % 1000 === 999) minD = Math.max(8, minD - 2);
+  for (let tries = 0; centers.length < nStarts && tries < 12000; tries++) {
+    if (tries % 1500 === 1499) minD = Math.max(9, minD - 1);
     const t = Math.floor(rnd() * N); const r = MAP.row(t);
     if (r < 8 || r > H - 9) continue;
     if (centers.every(c => MAP.dist(c, t) >= minD)) centers.push(t);
   }
-  for (const c of centers) startIslands.push(grow(c, 20 + Math.floor(rnd() * 5)));
+  for (const c of centers) {
+    // axe d'allongement : celui dont les deux germes sont libres et les plus éloignés des autres îles
+    let ext = [], bestFree = -1;
+    const d0 = Math.floor(rnd() * 8);
+    for (let k = 0; k < 8; k++) {
+      const [da, db] = DIRS[(d0 + k) % 8];
+      const e = [MAP.fromD(MAP.A[c] + 4 * da, MAP.B[c] + 4 * db), MAP.fromD(MAP.A[c] - 4 * da, MAP.B[c] - 4 * db)];
+      const room = e.reduce((s0, t) => s0 + (t >= 0 && free(t, -2) ? 1 + MAP.inRadius(t, 3).filter(j => owner[j] < 0 && okRow(j)).length / 100 : 0), 0);
+      if (room > bestFree) { bestFree = room; ext = e; }
+    }
+    startIslands.push(grow(c, 34 + Math.floor(rnd() * 6), ext));
+  }
   // autres îles jusqu'à la proportion de terres voulue
   let landCount = list.reduce((a, l) => a + l.length, 0);
   const target = N * landPct * 0.85;
@@ -363,6 +393,21 @@ function buildIslands(W, H, elev, rnd, nStarts, landPct) {
     landCount += grow(t, size).length;
   }
   return { mask, owner, list, startIslands };
+}
+
+// Meilleure disposition de villes sur une île (espacement 4, comme l'IA) ; la 1re est côtière si possible
+function islandLayout(tiles, isl) {
+  const ok = t => { const ty = tiles[t].t; return ty !== 'ocean' && ty !== 'mount' && ty !== 'glacier'; };
+  const coast = t => MAP.neighbors(t).some(j => tiles[j].t === 'ocean');
+  const cands = isl.filter(ok).map(t => [t, siteValue(tiles, t) + (tiles[t].t === 'grass' || tiles[t].t === 'plains' ? 8 : 0)]).sort((a, b) => b[1] - a[1]);
+  let best = [], bs = -1e9;
+  for (const [a] of cands.slice(0, 20)) {
+    const chosen = [a];
+    for (const [b] of cands) if (chosen.every(c => MAP.dist(c, b) >= 4)) chosen.push(b);
+    const sc = Math.min(chosen.length, 4) * 1000 + (coast(a) ? 500 : 0) + chosen.slice(0, 3).reduce((s, t) => s + siteValue(tiles, t), 0);
+    if (sc > bs) { bs = sc; best = chosen; }
+  }
+  return best;
 }
 
 // Calcul d'une « valeur de site » pour fonder une ville
