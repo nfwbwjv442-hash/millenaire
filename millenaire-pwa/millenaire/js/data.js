@@ -1,6 +1,6 @@
 'use strict';
 // Version du jeu : affichée sur l'écran titre, reprise dans le nom du cache (sw.js) et du zip de mise à jour
-const GAME_VERSION = '3.6';
+const GAME_VERSION = '4.0';
 // ============================================================================
 //  MILLÉNAIRE — données de règles
 // ============================================================================
@@ -230,12 +230,32 @@ const WONDERS_RAW = [
   ['darwin',     'Voyage de Darwin',       400, 'railroad',    'Accorde immédiatement deux découvertes.', '🐢'],
   ['eiffel',     'Tour Eiffel',            300, 'industrialization','+2 citoyens contents dans chaque ville.', '🗼'],
   ['hoover',     'Barrage Hoover',         500, 'electronics', 'Effet de centrale électrique dans toutes vos villes.', '🌊'],
-  ['apollo',     'Programme spatial',     1600, 'spaceflight', 'Lance une arche vers les étoiles : VICTOIRE.', '🚀'],
+  ['sputnik',    'Spoutnik',               600, 'rocketry',    'Dévoile toute la carte et supprime le brouillard de guerre ; les barbares ne surgissent plus chez vous.', '🛰️'],
 ];
 const WONDERS = WONDERS_RAW.map(([id, name, cost, tech, desc, icon]) =>
   ({ id, name, cost, upkeep: 0, tech, req: null, desc, icon, wonder: true }));
+// Vaisseau spatial : le Programme spatial (un par peuple) ouvre le chantier, puis un exemplaire de chaque composant.
+// État dans civ.ship = { program, parts: [ids], launch: tour de lancement ou 0 }
+const SHIP_FLIGHT = 10; // durée du vol, en tours
+const SHIP_PART_COST = 200;
+const SHIP_PARTS = [
+  ['ship_hull',    'Coque',                 '🛸', 'La structure qui porte tout le vaisseau.'],
+  ['ship_engine',  'Moteurs',               '🔥', 'La poussée nécessaire pour quitter la Terre.'],
+  ['ship_tank',    'Réservoirs',            '🛢️', 'Le carburant du grand voyage.'],
+  ['ship_shield',  'Bouclier thermique',    '🛡️', 'Protège l’équipage des frottements et des rayons.'],
+  ['ship_solar',   'Panneaux solaires',     '🔆', 'L’énergie du bord, loin de toute centrale.'],
+  ['ship_computer','Ordinateur de bord',    '🖥️', 'Calcule la trajectoire et pilote le vaisseau.'],
+  ['ship_life',    'Support de vie',        '💨', 'Air, eau et température pour tout l’équipage.'],
+  ['ship_garden',  'Serre',                 '🌱', 'De quoi se nourrir pendant la traversée.'],
+  ['ship_habitat', 'Module d’habitation',   '🏠', 'Le foyer des futurs colons des étoiles.'],
+  ['ship_lander',  'Module d’atterrissage', '🪂', 'Pour se poser en douceur sur un nouveau monde.'],
+].map(([id, name, icon, desc]) => ({ id, name, cost: SHIP_PART_COST, upkeep: 0, tech: 'spaceflight', req: null, desc, icon, wonder: false, ship: true }));
+const SHIP_PROGRAM = { id: 'apollo', name: 'Programme spatial', cost: 600, upkeep: 0, tech: 'spaceflight', req: null, icon: '🚀', wonder: false, ship: true,
+  desc: `Ouvre le chantier du vaisseau spatial : ${SHIP_PARTS.length} composants à construire, puis ${SHIP_FLIGHT} tours de vol jusqu’à la victoire.` };
+// Durée de la partie (choix en début de partie ; « normale » pour les anciennes sauvegardes)
+const GAME_LENGTHS = { normale: { name: 'Normale', turns: 400 }, longue: { name: 'Longue', turns: 450 } };
 const BUILD_RES = { factory: 'coal', powerplant: 'oil' };
-const BUILD = Object.fromEntries([...BUILDINGS, ...WONDERS].map(b => [b.id, b]));
+const BUILD = Object.fromEntries([...BUILDINGS, ...WONDERS, SHIP_PROGRAM, ...SHIP_PARTS].map(b => [b.id, b]));
 for (const [id, r] of Object.entries(BUILD_RES)) BUILD[id].res = r;
 
 // ---------------------------------------------------------------------------

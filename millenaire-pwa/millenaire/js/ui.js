@@ -464,6 +464,7 @@ const UI = {
       if (u.order && u.mv > 0) { try { await executeOrders(u); } catch (e) { console.error(e); } }
     }
     this.busy = false;
+    for (const c of G.civs) if (c.alive && shipOf(c.idx).launch) { const n = shipArrival(c.idx) - G.turn; if (n > 0 && n < SHIP_FLIGHT) this.toast(`${c.idx === G.human ? 'Votre vaisseau' : `Vaisseau des ${c.name}`} : arrivée dans ${plural(n, 'tour')}.`, '🚀', null, 3500); }
     // villes sans production
     for (const c of civCities(G.human)) if (!c.prod) this.queue.push(() => this.chooseProduction(c, true));
     if (!civ.researching && researchable(G.human).length && civCities(G.human).length) this.queue.push(() => this.chooseTech(true));
@@ -588,7 +589,7 @@ const UI = {
       R.effect(r.tile, 'boom');
       const human = G.human;
       const involved = r.att.owner === human || r.def.owner === human;
-      if (involved || visibility(human)[r.tile]) SFX.play('attack');
+      if (involved || nearVision(human)[r.tile]) SFX.play('attack');
       if (!involved) return;
       setTimeout(() => SFX.play((r.attWon ? r.att.owner : r.def.owner) === human ? 'win' : 'lose'), 380);
       const an = UNIT[r.att.type].name, dn = UNIT[r.def.type].name;
@@ -659,7 +660,24 @@ const UI = {
         unlocks.length ? h('div', { class: 'unlocks' }, ...unlocks.map(u => h('span', { class: 'chip' }, u))) : null) });
       this.updateHud();
     });
+    EV.on('shipLaunch', (ci, cap) => {
+      const mine = ci === G.human, civ = G.civs[ci];
+      SFX.play('wonder');
+      // annonce prioritaire : avant les choix de production en attente
+      this.queue.unshift(() => this.modal({ icon: '🚀', title: mine ? 'Décollage !' : `Les ${civ.name} ont lancé leur vaisseau !`, cls: 'wonder-modal', body: h('div', null,
+        h('p', null, `Arrivée dans ${SHIP_FLIGHT} tours, en ${yearLabel(shipArrival(ci))}`),
+        h('p', { class: 'dim' }, mine ? `Défendez ${cap.name} : si votre capitale tombe pendant le vol, le vaisseau est perdu.` : `Pour les arrêter, prenez leur capitale, ${cap.name}, avant l’arrivée.`)),
+        buttons: [{ label: `Voir ${cap.name}`, action: () => { R.centerOn(cap.tile); } }, { label: 'Compris', primary: true }] }));
+      this.pump();
+    });
+    EV.on('shipFail', ci => {
+      const mine = ci === G.human;
+      this.notify({ icon: '💥', title: mine ? 'Votre vaisseau est perdu' : `Le vaisseau des ${G.civs[ci].name} est perdu`, body: h('p', null, mine ? 'Votre capitale est tombée pendant le vol. Le Programme spatial reste acquis, mais les composants sont à reconstruire.' : 'Leur capitale est tombée pendant le vol : la mission a échoué.') });
+    });
+    EV.on('shipArrive', ci => this.toast(ci === G.human ? 'Votre vaisseau a atteint les étoiles !' : `Le vaisseau des ${G.civs[ci].name} a atteint les étoiles.`, '🚀', null, 5000));
     EV.on('built', (c, p, u) => {
+      if (p.kind === 'build' && BUILD[p.id].ship) return this.shipBuilt(c, p.id);
+      if (p.id === 'sputnik') { R.dirty = true; R.miniDirty = true; }
       if (p.kind === 'build' && BUILD[p.id].wonder) {
         SFX.play('wonder');
         const mine = c.owner === G.human;
@@ -737,6 +755,49 @@ const UI = {
     EV.on('orderFailed', (u, why) => { if (u.owner === G.human && why === 'obstacle') this.toast(`${UNIT[u.type].name} s’arrête : obstacle sur le chemin.`, '⛔', u.tile, 2200); });
     EV.on('upgraded', (u, old, how) => u.owner === G.human && this.toast(`${how === 'gold' ? 'Unité améliorée' : 'Atelier de Léonard'} : ${UNIT[old].name} → ${UNIT[u.type].name}`, how === 'gold' ? '⬆️' : '⚙️', u.tile));
     EV.on('exploreDone', (u, home) => u.owner === G.human && this.toast(home && u.order ? `${UNIT[u.type].name} : exploration terminée, retour vers ${home.name}.` : `${UNIT[u.type].name} : plus rien à explorer à portée.`, '🧭', u.tile));
+  },
+
+  // ============================================================== vaisseau spatial
+  shipBuilt(c, id) {
+    const ci = c.owner, civ = G.civs[ci], mine = ci === G.human, n = shipOf(ci).parts.length, b = BUILD[id];
+    if (!mine) {
+      if (!G.civs[G.human].contact[ci]) return;
+      if (id === SHIP_PROGRAM.id) this.notify({ icon: '🚀', title: 'La course à l’espace', body: h('p', null, `Les ${civ.name} ont achevé leur Programme spatial et commencent à construire un vaisseau.`) });
+      else if (!shipOf(ci).launch) this.toast(`Vaisseau des ${civ.name} : ${n}/${SHIP_PARTS.length} composants.`, '🚀', null, 4000);
+      return;
+    }
+    SFX.play(id === SHIP_PROGRAM.id || shipReady(ci) ? 'wonder' : 'build');
+    if (id === SHIP_PROGRAM.id) this.notify({ icon: '🚀', title: 'Programme spatial', cls: 'wonder-modal', body: h('div', null,
+      h('p', null, `${c.name} ouvre le chantier du vaisseau spatial.`),
+      h('p', { class: 'dim' }, `Construisez ses ${SHIP_PARTS.length} composants, répartis entre vos villes, puis lancez-le : ${SHIP_FLIGHT} tours de vol et la victoire est à vous.`)) });
+    else if (shipReady(ci)) this.queue.push(() => this.shipPanel());
+    else this.toast(`${c.name} a construit : ${b.name} (${n}/${SHIP_PARTS.length})`, b.icon, c.tile, 4200);
+    this.queue.push(() => this.chooseProduction(c, true)); this.pump();
+  },
+  // chantier ouvert à la consultation dès que la technologie est connue ou qu'un rival s'est lancé
+  shipVisible() { return G.civs[G.human].techs.includes(SHIP_PROGRAM.tech) || G.civs.some(c => c.alive && shipOf(c.idx).program && (c.idx === G.human || G.civs[G.human].contact[c.idx])); },
+  shipPanel() {
+    const H = G.human, s = shipOf(H), mine = civCities(H), body = h('div', { class: 'prod-list' });
+    const builder = id => mine.find(c => c.prod && c.prod.kind === 'build' && c.prod.id === id);
+    const line = b => {
+      const done = shipHas(H, b.id) || s.launch, c = !done && builder(b.id);
+      return h('div', { class: 'row static' + (done ? ' current' : '') }, h('span', { class: 'p-ico' }, b.icon),
+        h('span', { class: 'grow' }, h('b', null, b.name), h('small', null, c ? `En construction à ${c.name} (${Math.min(c.shields, b.cost)}/${b.cost} ⚒️)` : b.desc)),
+        h('span', { class: 'cost' }, h('b', null, done ? '✅' : c ? '🏗️' : '—'), h('small', null, done ? 'prêt' : b.cost + ' ⚒️')));
+    };
+    body.append(h('p', null, s.launch ? `En vol : arrivée dans ${plural(Math.max(0, shipArrival(H) - G.turn), 'tour')}. Protégez votre capitale !`
+      : shipReady(H) ? `Le vaisseau est prêt. Le vol durera ${SHIP_FLIGHT} tours ; si votre capitale tombe avant l’arrivée, il est perdu.`
+      : s.program ? `${s.parts.length} composants sur ${SHIP_PARTS.length}. Construisez-les depuis la production de vos villes.`
+      : 'Achevez d’abord le Programme spatial dans l’une de vos villes (technologie Conquête spatiale).'));
+    if (!s.program) body.append(line(SHIP_PROGRAM));
+    body.append(h('h3', null, 'Composants'), ...SHIP_PARTS.map(line));
+    const rivals = G.civs.filter(c => c.idx !== H && c.alive && !c.barbarian && G.civs[H].contact[c.idx] && shipOf(c.idx).program);
+    if (rivals.length) body.append(h('h3', null, 'Vos rivaux'), ...rivals.map(c => { const r = shipOf(c.idx); return h('div', { class: 'row static' + (r.launch ? ' alert-row' : '') }, h('span', { class: 'flag', style: { background: c.color } }),
+      h('span', { class: 'grow' }, h('b', null, c.name), h('small', null, r.launch ? `En vol : arrivée dans ${plural(Math.max(0, shipArrival(c.idx) - G.turn), 'tour')}` : `${r.parts.length} composants sur ${SHIP_PARTS.length}`))); }));
+    const ready = shipReady(H);
+    return this.modal({ icon: '🚀', title: 'Vaisseau spatial', body, wide: true, buttons: ready
+      ? [{ label: 'Plus tard' }, { label: '🚀 Lancer', primary: true, action: () => { if (!launchShip(H)) this.toast('Il faut une capitale pour lancer le vaisseau.', '⚠️'); } }]
+      : [{ label: 'Fermer', primary: true }] });
   },
 
   // ============================================================== écran de ville
@@ -956,7 +1017,7 @@ const UI = {
     };
     const convs = Object.keys(CONVERSIONS).filter(id => canConvert(c.owner, id));
     body.append(this.resBar(G.human));
-    body.append(...sec('Unités', opts.units), ...sec('Bâtiments', opts.blds), ...sec('Merveilles du monde', opts.wds));
+    body.append(...sec('Unités', opts.units), ...sec('Bâtiments', opts.blds), ...sec('Vaisseau spatial', opts.ship), ...sec('Merveilles du monde', opts.wds));
     if (convs.length) body.append(h('h3', null, 'Reconversion de la ville'), ...convs.map(convItem));
     // ce qui manque seulement d'une ressource : affiché grisé
     const blocked = [...UNITS.filter(d => d.res && !canBuildUnit(c.owner, d.id, c) && canBuildUnit(c.owner, d.id, c, true)).map(d => ({ kind: 'unit', id: d.id })),
@@ -1211,7 +1272,7 @@ const UI = {
       wl.append(h('div', { class: 'bld' + (cid ? ' wonder' : ' dim') }, h('span', null, w.icon), w.name, h('small', null, cid === -1 ? 'détruite' : c ? (G.civs[H].known[c.tile] ? c.name : G.civs[c.owner].name) : 'libre')));
     }
     body.append(h('h3', null, 'Merveilles du monde'), wl);
-    body.append(h('p', { class: 'dim' }, `Victoire : éliminer tous les rivaux, achever le Programme spatial, ou avoir le meilleur score en ${yearLabel(MAX_TURN)} (tour ${MAX_TURN}).`));
+    body.append(h('p', { class: 'dim' }, `Victoire : éliminer tous les rivaux, faire arriver votre vaisseau spatial, ou avoir le meilleur score en ${yearLabel(maxTurn())} (tour ${maxTurn()}).`));
     this.modal({ title: 'Classement des civilisations', body, wide: true, buttons: [{ label: 'Fermer', primary: true }] });
   },
 
@@ -1222,6 +1283,7 @@ const UI = {
       h('button', { class: 'btn', onclick: () => { const ok = saveGame(); m.close(); this.toast(ok ? 'Partie sauvegardée.' : 'Échec de la sauvegarde : mémoire pleine ? Supprimez une ancienne partie.', '💾'); } }, '💾 Sauvegarder'),
       h('button', { class: 'btn', onclick: () => { m.close(); this.savesPanel(); } }, `📂 Mes parties (${gameList().length})`),      h('button', { class: 'btn', onclick: () => { m.close(); this.techTree(); } }, '🌳 Arbre des connaissances'),
       h('button', { class: 'btn', onclick: () => { m.close(); this.ratesPanel(); } }, '⚖️ Trésor & gouvernement'),
+      this.shipVisible() ? h('button', { class: 'btn', onclick: () => { m.close(); this.shipPanel(); } }, '🚀 Vaisseau spatial') : null,
       h('button', { class: 'btn', onclick: () => { m.close(); this.help(); } }, '❓ Comment jouer'),
       h('label', { class: 'toggle' }, h('input', { type: 'checkbox', id: 'opt-sound', checked: this.settings.sound, onchange: e => { this.settings.sound = SFX.sfxOn = e.target.checked; this.saveSettings(); } }), 'Effets sonores'),
       h('label', { class: 'toggle' }, h('input', { type: 'checkbox', id: 'opt-music', checked: this.settings.music, onchange: e => { this.settings.music = e.target.checked; SFX.setMusic(e.target.checked); this.saveSettings(); } }), 'Musique'),
@@ -1233,7 +1295,8 @@ const UI = {
   },
   help() {
     this.modal({ title: 'Comment jouer', wide: true, body: h('div', { class: 'help' },
-      h('h3', null, 'Le but'), h('p', null, 'Guidez votre peuple de l’an 4000 av. J.-C. jusqu’à l’ère spatiale. Vous gagnez en éliminant vos rivaux, en achevant le Programme spatial, ou avec le meilleur score au tour 400.'),
+      h('h3', null, 'Le but'), h('p', null, 'Guidez votre peuple de l’an 4000 av. J.-C. jusqu’à l’ère spatiale. Vous gagnez en éliminant vos rivaux, en envoyant un vaisseau vers les étoiles, ou avec le meilleur score à la fin : an 2000 en partie normale (400 tours), an 2050 en partie longue (450 tours).'),
+      h('h3', null, 'Vaisseau spatial'), h('p', null, `Avec la Conquête spatiale, achevez le Programme spatial puis les ${SHIP_PARTS.length} composants, répartis entre vos villes (Menu → Vaisseau spatial). Après le lancement, le vol dure ${SHIP_FLIGHT} tours : si votre capitale tombe avant l’arrivée, le vaisseau est perdu. Vos rivaux courent aussi ! La merveille Spoutnik (Fusées) dévoile toute la carte.`),
       h('h3', null, 'Commandes'), h('ul', null,
         h('li', null, 'Glissez pour déplacer la carte, pincez pour zoomer. Touchez la minicarte pour vous y rendre.'),
         h('li', null, 'Touchez une case voisine de l’unité sélectionnée pour la déplacer ou attaquer.'),
@@ -1261,7 +1324,7 @@ const UI = {
     ts.innerHTML = '';
     ts.classList.add('show');
     const meta = lastGame(), nSaves = gameList().length;
-    const st = { civ: 'gaul', size: 'normale', rivals: null, difficulty: 1, land: 'continents', barbarians: 2 };
+    const st = { civ: 'gaul', size: 'normale', rivals: null, difficulty: 1, land: 'continents', barbarians: 2, length: 'normale' };
     const pane = h('div', { class: 't-pane' });
     const chips = (label, key, list) => h('div', { class: 'opt' }, h('h4', null, label), h('div', { class: 'chips' }, ...list.map(([v, l]) => h('button', { class: 'chip' + (st[key] === v ? ' on' : ''), onclick: e => { st[key] = v; e.target.parentNode.querySelectorAll('.chip').forEach(x => x.classList.remove('on')); e.target.classList.add('on'); SFX.unlock(); SFX.play('click'); } }, l))));
     const civGrid = h('div', { class: 'civ-grid' });
@@ -1271,6 +1334,7 @@ const UI = {
       h('span', { class: 'flag' }, '🎲'), h('b', null, 'Au hasard'), h('small', null, 'Surprise !')));
     pane.append(
       h('div', { class: 'opt' }, h('h4', null, 'Votre peuple'), civGrid),
+      chips('Durée', 'length', Object.entries(GAME_LENGTHS).map(([id, l]) => [id, `${l.name} · an ${yearOf(l.turns)}`])),
       chips('Monde', 'size', [['petite', 'Petit'], ['normale', 'Normal'], ['grande', 'Grand'], ['random', '🎲']]),
       chips('Terres', 'land', [['continents', 'Continents'], ['pangee', 'Pangée'], ['archipel', 'Archipels'], ['random', '🎲']]),
       chips('Rivaux', 'rivals', [[null, 'Auto'], [2, '2'], [3, '3'], [4, '4'], [5, '5'], [6, '6'], ['random', '🎲']]),
@@ -1305,7 +1369,7 @@ const UI = {
       body.append(h('div', { class: 'row static save-row' },
         h('span', { class: 'flag', style: { background: g.color || '#888' } }),
         h('span', { class: 'grow' }, h('b', null, g.civ + (isCur ? ' (en cours)' : '') + (g.over ? ' — terminée' : '')),
-          h('small', null, [g.year, g.turn ? `tour ${g.turn}` : '', sizes[g.size] || '', g.seed ? `code ${g.seed}` : '', g.note || '', when(g.date)].filter(Boolean).join(' · '))),
+          h('small', null, [g.year, g.turn ? `tour ${g.turn}` : '', sizes[g.size] || '', g.length === 'longue' ? 'partie longue' : '', g.seed ? `code ${g.seed}` : '', g.note || '', when(g.date)].filter(Boolean).join(' · '))),
         h('button', { class: 'btn primary', onclick: () => {
           if (isCur) { m.close(); $('title').classList.remove('show'); return; }
           if (G && G.civs && G.gid) saveGame(); // on range la partie en cours avant d'en ouvrir une autre
@@ -1334,7 +1398,7 @@ const UI = {
     $('title').classList.remove('show');
     $('loading').classList.add('show');
     setTimeout(() => {
-      newGame({ civ: st.civ, size: st.size, rivals: st.rivals ?? undefined, difficulty: st.difficulty, land: st.land, barbarians: st.barbarians, seed: st.seed || undefined });
+      newGame({ civ: st.civ, size: st.size, rivals: st.rivals ?? undefined, difficulty: st.difficulty, land: st.land, barbarians: st.barbarians, length: st.length, seed: st.seed || undefined });
       R.citySprites = {};
       $('loading').classList.remove('show');
       const s = civUnits(G.human)[0];
@@ -1379,6 +1443,7 @@ function techUnlocks(id) {
   for (const w of WONDERS) if (w.tech === id) out.push(w.icon + ' ' + w.name);
   for (const [gid, g] of Object.entries(GOVS)) if (g.tech === id) out.push('📜 ' + g.name);
   for (const cv of Object.values(CONVERSIONS)) if (cv.tech === id) out.push(cv.icon + ' Reconversion : ' + cv.name);
+  if (id === SHIP_PROGRAM.tech) out.push(`${SHIP_PROGRAM.icon} ${SHIP_PROGRAM.name}`, `🛸 Vaisseau spatial (${SHIP_PARTS.length} composants)`);
   if (id === 'bridges') out.push('🛤️ Routes sur rivières');
   if (id === MARINE_TECH) out.push('🏗️ Plateformes marines (+' + TERRAIN.ocean.mine + ' ⚒️ sur l’océan)');
   return out;

@@ -506,8 +506,11 @@ function aiChooseProduction(c) {
   if (best === c && st.shields >= 4) {
     const building = new Set(civCities(ci).map(x => x.prod && x.prod.id));
     const ws = WONDERS.filter(w => can(w.id) && !building.has(w.id));
-    if (ws.length) prio.push([ws[0].id === 'apollo' ? 'apollo' : pick(ws).id, ws.some(w => w.id === 'apollo') ? 20 : 5 + civ.aggression * -2 + rand() * 3]);
+    if (ws.length) prio.push([pick(ws).id, 5 + civ.aggression * -2 + rand() * 3]);
+    if (can(SHIP_PROGRAM.id)) prio.push([SHIP_PROGRAM.id, 20]);
   }
+  // vaisseau spatial : toutes les villes productives s'y mettent
+  if (st.shields >= 6) { const part = SHIP_PARTS.find(x => can(x.id)); if (part) prio.push([part.id, 15]); }
   const options = prio.filter(([id]) => can(id));
   options.sort((a, b) => b[1] - a[1]);
   if (options.length && options[0][1] > 0) return { kind: 'build', id: options[0][0] };
@@ -825,9 +828,11 @@ function aiWarTarget(u) {
   for (const c of Object.values(G.cities)) {
     if (c.owner === ci || !atWar(ci, c.owner)) continue;
     if (!civ.known[c.tile]) continue;
-    const d = MAP.dist(u.tile, c.tile); if (d > range) continue;
+    // capitale d'un peuple dont le vaisseau est en vol : cible prioritaire, même lointaine
+    const race = !civ.barbarian && shipOf(c.owner).launch && G.civs[c.owner].capital === c.id;
+    const d = MAP.dist(u.tile, c.tile); if (d > (race ? 30 : range)) continue;
     const defs = unitsAt(c.tile).length;
-    const s = 40 - d * 2 - defs * 6 + c.size * 2;
+    const s = (race ? 100 : 40) - d * 2 - defs * 6 + c.size * 2;
     if (s > bs) { bs = s; best = c.tile; }
   }
   // unités ennemies isolées proches

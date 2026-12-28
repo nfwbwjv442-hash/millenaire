@@ -38,7 +38,7 @@ function newGame(opts) {
     turn: 1, diff: opts.difficulty ?? 2,
     civs: [], units: {}, cities: {}, wonders: {}, nextId: 1,
     log: [], over: null, human: 0, spaceRace: null,
-    opts: { size: opts.size, land: opts.land, rivals, barb: clamp(opts.barbarians ?? 2, 0, BARB_LEVELS.length - 1) },
+    opts: { size: opts.size, land: opts.land, rivals, length: GAME_LENGTHS[opts.length] ? opts.length : 'normale', barb: clamp(opts.barbarians ?? 2, 0, BARB_LEVELS.length - 1) },
   };
   const playerCiv = CIVS.find(c => c.id === opts.civ) || CIVS[0];
   const others = shuffle(CIVS.filter(c => c !== playerCiv)).slice(0, rivals);
@@ -96,7 +96,7 @@ function initRuntime() {
   G._owner = new Int16Array(G.W * G.H).fill(-1);
   G._vis = G.civs.map(() => new Uint8Array(G.W * G.H));
   G._visDirty = G.civs.map(() => true);
-  G._mass = null;
+  G._mass = null; G._near = [];
   for (const u of Object.values(G.units)) gridAdd(u);
   for (const c of Object.values(G.cities)) G._cgrid[c.tile] = c.id;
 }
@@ -106,7 +106,7 @@ function initRuntime() {
 // ---------------------------------------------------------------------------
 function serialize() {
   const o = { ...G };
-  delete o._ugrid; delete o._cgrid; delete o._owner; delete o._vis; delete o._visDirty; delete o._mass;
+  delete o._ugrid; delete o._cgrid; delete o._owner; delete o._vis; delete o._visDirty; delete o._mass; delete o._near;
   o.civs = G.civs.map(c => ({ ...c, known: b64enc(c.known) }));
   const keys = Object.keys(TERRAIN);
   o.tiles = G.tiles.map(t => [keys.indexOf(t.t), t.sp, t.river, t.riverTo, t.road, t.irr, t.mine, t.hut, t.rail || 0, t.farm || 0, t.shallow ? 1 : 0]);
@@ -185,7 +185,7 @@ function saveGame() {
     const civ = G.civs[G.human];
     const list = gameList().filter(x => x.gid !== G.gid);
     list.push({ gid: G.gid, civ: civ.name, leader: civ.leader, color: civ.color, year: yearLabel(G.turn), turn: G.turn, date: Date.now(),
-      seed: G.seed, size: G.opts && G.opts.size, land: G.opts && G.opts.land, over: !!G.over });
+      seed: G.seed, size: G.opts && G.opts.size, land: G.opts && G.opts.land, length: G.opts && G.opts.length, over: !!G.over });
     setGameList(list);
     localStorage.setItem('millenaire_last', G.gid);
     return true;
@@ -218,12 +218,13 @@ function lastGame() {
 // ---------------------------------------------------------------------------
 function yearOf(turn) {
   let y = -4000, t = 1;
-  const steps = [[60, 50], [100, 25], [150, 20], [200, 10], [250, 5], [Infinity, 2]];
+  const steps = [[60, 50], [100, 25], [150, 20], [200, 10], [250, 5], [400, 2], [Infinity, 1]];
   for (const [until, inc] of steps) { while (t < turn && t < until) { y += inc; t++; } if (t >= turn) break; }
   return y;
 }
 function yearLabel(turn) { const y = yearOf(turn); return y < 0 ? `${-y} av. J.-C.` : y === 0 ? '1 apr. J.-C.' : `${y} apr. J.-C.`; }
-const MAX_TURN = 400;
+// dernier tour : an 2000 en partie normale, an 2050 en partie longue
+function maxTurn() { return (GAME_LENGTHS[G && G.opts && G.opts.length] || GAME_LENGTHS.normale).turns; }
 
 // ---------------------------------------------------------------------------
 // Grilles
@@ -274,9 +275,14 @@ function visibility(ci) {
   const vis = G._vis[ci]; vis.fill(0);
   for (const u of Object.values(G.units)) if (u.owner === ci) for (const j of MAP.inRadius(u.tile, visionRadius(u))) vis[j] = 1;
   for (const c of Object.values(G.cities)) if (c.owner === ci) for (const j of MAP.inRadius(c.tile, 2)) vis[j] = 1;
+  // Spoutnik : tout est visible ; la vision ordinaire reste dans G._near (animations, sons)
+  if (hasWonder(ci, 'sputnik')) { G._near[ci] = vis.slice(); vis.fill(1); }
   G._visDirty[ci] = false;
   return vis;
 }
+// ce que le peuple voit de ses propres yeux, sans le satellite
+function nearVision(ci) { const vis = visibility(ci); return hasWonder(ci, 'sputnik') && G._near[ci] || vis; }
+function revealAll(ci) { G.civs[ci].known.fill(1); G._visDirty[ci] = true; }
 function markVisDirty() { for (let i = 0; i < G._visDirty.length; i++) G._visDirty[i] = true; }
 
 // ---------------------------------------------------------------------------
@@ -1027,7 +1033,7 @@ function buyCost(c) {
   const total = prodCost(p), rem = Math.max(0, total - c.shields);
   if (rem === 0) return 0;
   let cost = 2 * rem + Math.floor(rem * rem / 20);
-  if (p.kind === 'unit') cost *= 1.0; else if (BUILD[p.id].wonder) cost *= 2;
+  if (p.kind === 'unit') cost *= 1.0; else if (BUILD[p.id].wonder || BUILD[p.id].ship) cost *= 2;
   if (c.shields === 0) cost *= 2;
   return Math.ceil(cost);
 }
@@ -1037,6 +1043,7 @@ function canBuildBuilding(c, id, ignoreRes = false) {
   if (!b) return false;
   if (b.res && !ignoreRes && !cityHas(c, id) && resFree(c.owner)[b.res] <= 0 && !(c.prod && c.prod.id === id)) return false;
   if (b.tech && !civ.techs.includes(b.tech)) return false;
+  if (b.ship) return canBuildShip(c, id);
   if (b.wonder) return !G.wonders[id] && !Object.values(G.cities).some(o => o.id !== c.id && o.owner === c.owner && o.prod && o.prod.id === id && false);
   if (cityHas(c, id)) return false;
   if (b.req && !cityHas(c, b.req)) return false;
@@ -1048,13 +1055,61 @@ function buildOptions(c) {
   const units = UNITS.filter(d => canBuildUnit(c.owner, d.id, c)).map(d => ({ kind: 'unit', id: d.id }));
   const blds = BUILDINGS.filter(b => canBuildBuilding(c, b.id)).map(b => ({ kind: 'build', id: b.id }));
   const wds = WONDERS.filter(b => canBuildBuilding(c, b.id)).map(b => ({ kind: 'build', id: b.id }));
-  return { units, blds, wds };
+  const ship = [SHIP_PROGRAM, ...SHIP_PARTS].filter(b => canBuildBuilding(c, b.id)).map(b => ({ kind: 'build', id: b.id }));
+  return { units, blds, wds, ship };
+}
+
+// ---------------------------------------------------------------------------
+// Vaisseau spatial
+// ---------------------------------------------------------------------------
+function shipOf(ci) { return G.civs[ci].ship || { program: false, parts: [], launch: 0 }; }
+function shipHas(ci, id) { const s = shipOf(ci); return id === SHIP_PROGRAM.id ? s.program : s.parts.includes(id); }
+function shipReady(ci) { const s = shipOf(ci); return !s.launch && s.parts.length >= SHIP_PARTS.length; }
+function shipArrival(ci) { const s = shipOf(ci); return s.launch ? s.launch + SHIP_FLIGHT : 0; }
+// un exemplaire de chaque, construit dans une seule ville à la fois
+function canBuildShip(c, id) {
+  const ci = c.owner;
+  if (G.civs[ci].barbarian || shipHas(ci, id)) return false;
+  if (id !== SHIP_PROGRAM.id && !shipOf(ci).program) return false;
+  if (c.prod && c.prod.kind === 'build' && c.prod.id === id) return true;
+  return !civCities(ci).some(o => o.id !== c.id && o.prod && o.prod.kind === 'build' && o.prod.id === id);
+}
+function addShipPart(ci, id) {
+  const civ = G.civs[ci], s = civ.ship = shipOf(ci);
+  if (id === SHIP_PROGRAM.id) s.program = true; else if (!s.parts.includes(id)) s.parts.push(id);
+}
+function launchShip(ci) {
+  const civ = G.civs[ci], cap = G.cities[civ.capital];
+  if (!shipReady(ci) || !cap || cap.owner !== ci) return false;
+  civ.ship.launch = G.turn;
+  // tous les peuples sont prévenus : la capitale à prendre est signalée, et les relations se tendent
+  for (const o of G.civs) {
+    if (o === civ || o.barbarian || !o.alive) continue;
+    revealAround(o.idx, cap.tile, 1);
+    if (!o.human && o.contact[ci]) o.attitude[ci] = (o.attitude[ci] || 0) - 40;
+  }
+  EV.emit('shipLaunch', ci, cap);
+  return true;
+}
+// capitale perdue pendant le vol : vaisseau perdu, le Programme spatial reste acquis
+function failShip(ci) {
+  if (!shipOf(ci).launch) return;
+  G.civs[ci].ship = { program: true, parts: [], launch: 0 };
+  EV.emit('shipFail', ci);
+}
+function processShips() {
+  for (const civ of G.civs) {
+    if (!civ.alive || !shipOf(civ.idx).launch || G.turn < shipArrival(civ.idx)) continue;
+    civ.ship = { program: true, parts: [], launch: 0 };
+    if (G.over) { EV.emit('shipArrive', civ.idx); continue; } // partie déjà jouée, prolongée pour le plaisir
+    G.over = { winner: civ.idx, type: 'space' }; EV.emit('victory', G.over);
+  }
 }
 
 function changeProduction(c, p) {
   if (!p) return;
   // pénalité de 50 % en changeant de catégorie (unité <-> bâtiment <-> merveille)
-  const cat = q => q ? (q.kind === 'convert' ? 'c' : q.kind === 'unit' ? 'u' : BUILD[q.id].wonder ? 'w' : 'b') : null;
+  const cat = q => q ? (q.kind === 'convert' ? 'c' : q.kind === 'unit' ? 'u' : BUILD[q.id].wonder || BUILD[q.id].ship ? 'w' : 'b') : null;
   if (c.prod && cat(c.prod) !== cat(p) && c.shields > 0 && !c.changedThisTurn && c.prodTurn !== G.turn) c.shields = Math.floor(c.shields / 2);
   c.prod = p; c.changedThisTurn = true; c.prodTurn = G.turn;
 }
@@ -1082,12 +1137,13 @@ function captureCity(c, ci) {
   c.size--;
   c.owner = ci; c.manual = false; c.specialists = 0; c.disorder = 0;
   c.buildings = c.buildings.filter(b => BUILD[b].wonder || (b !== 'palace' && b !== 'courthouse' && rand() > 0.34));
-  if (oldCiv.capital === c.id) { oldCiv.capital = 0; const nc = civCities(old)[0]; if (nc) { nc.buildings.push('palace'); oldCiv.capital = nc.id; } }
+  if (oldCiv.capital === c.id) { failShip(old); oldCiv.capital = 0; const nc = civCities(old)[0]; if (nc) { nc.buildings.push('palace'); oldCiv.capital = nc.id; } }
   c.shields = 0; c.prod = { kind: 'unit', id: bestUnitFor(ci, 'def', c) };
   c.capture = { from: old, techN: civ.barbarian ? 0 : techN }; // choix en attente : annexer ou raser
   autoAssign(c);
   computeTerritory(); markVisDirty();
   revealAround(ci, tile, 2);
+  if (hasWonder(ci, 'sputnik')) revealAll(ci);
   if (civ.human) {
     // le joueur choisit dans une fenêtre (UI) ; à défaut, la ville est annexée à la fin du tour
     EV.emit('cityCaptured', { name, from: old, to: ci, destroyed: false, choice: true, loot, city: c, tile, preview: capturePreview(c) });
@@ -1159,7 +1215,7 @@ function destroyCity(c) {
   for (const w of Object.keys(G.wonders)) if (G.wonders[w] === c.id) G.wonders[w] = -1; // merveille perdue
   const civ = G.civs[c.owner];
   delete G.cities[c.id];
-  if (civ.capital === c.id) { civ.capital = 0; const nc = civCities(c.owner)[0]; if (nc) { nc.buildings.push('palace'); civ.capital = nc.id; } }
+  if (civ.capital === c.id) { failShip(c.owner); civ.capital = 0; const nc = civCities(c.owner)[0]; if (nc) { nc.buildings.push('palace'); civ.capital = nc.id; } }
   computeTerritory(); markVisDirty();
 }
 function checkElimination(ci) {
@@ -1344,6 +1400,11 @@ function processCity(c) {
     if (!c.prod) c.prod = { kind: 'unit', id: bestUnitFor(c.owner, 'def', c) };
     return;
   }
+  if (p.kind === 'build' && BUILD[p.id].ship && shipHas(c.owner, p.id)) { // déjà livré par une autre ville
+    EV.emit('wonderLost', c, p.id);
+    c.prod = civ.human ? null : aiChooseProduction(c);
+    return;
+  }
   const cost = prodCost(p) * (civ.human || civ.barbarian ? 1 : DIFFICULTY[G.diff].aiBonus === 1 ? 1 : 1 / DIFFICULTY[G.diff].aiBonus);
   if (c.shields >= cost && !hasResourceFor(c.owner, p)) {
     if (civ.human) EV.emit('needResource', c, prodResource(p));
@@ -1367,7 +1428,10 @@ function processCity(c) {
       if (b.wonder) {
         G.wonders[p.id] = c.id;
         if (p.id === 'darwin') { for (let k = 0; k < 2; k++) { const r = researchable(c.owner); if (r.length) grantTech(c.owner, (civ.researching && r.find(t => t.id === civ.researching) ? civ.researching : pick(r).id), 'Darwin'); } }
-        if (p.id === 'apollo') { G.over = { winner: c.owner, type: 'space' }; EV.emit('victory', G.over); }
+        if (p.id === 'sputnik') revealAll(c.owner);
+      } else if (b.ship) {
+        addShipPart(c.owner, p.id);
+        if (!civ.human) launchShip(c.owner); // sans effet tant qu'il manque un composant
       } else {
         if (p.id === 'palace') { for (const oc of civCities(c.owner)) oc.buildings = oc.buildings.filter(x => x !== 'palace'); civ.capital = c.id; }
         c.buildings.push(p.id);
@@ -1478,7 +1542,7 @@ function checkVictory() {
   const alive = majors.filter(c => c.alive);
   if (!G.civs[G.human].alive) { G.over = { winner: null, type: 'defeat' }; EV.emit('victory', G.over); return; }
   if (alive.length === 1) { G.over = { winner: alive[0].idx, type: 'conquest' }; EV.emit('victory', G.over); return; }
-  if (G.turn >= MAX_TURN) {
+  if (G.turn >= maxTurn()) {
     alive.forEach(c => computeScore(c.idx));
     const best = alive.reduce((a, b) => a.score >= b.score ? a : b);
     G.over = { winner: best.idx, type: 'score' }; EV.emit('victory', G.over);
@@ -1530,6 +1594,7 @@ async function runEndTurn() {
   for (const civ of G.civs) if (civ.alive && !civ.barbarian) checkElimination(civ.idx);
   for (const civ of G.civs) if (civ.alive) computeScore(civ.idx);
   markVisDirty();
+  processShips(); // avant le décompte final : une arrivée au dernier tour l'emporte
   checkVictory();
   aiDiplomacy();
   EV.emit('turnStart', G.turn);

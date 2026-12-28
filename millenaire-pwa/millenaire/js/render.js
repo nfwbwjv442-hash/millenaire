@@ -368,7 +368,7 @@ const R = {
   // ------------------------------------------------------------------ animations
   animateMove(u, from, to) {
     if (!G) return;
-    const hv = visibility(G.human);
+    const hv = nearVision(G.human); // avec Spoutnik, on n'attend pas chaque mouvement du monde entier
     if (u.owner !== G.human && !hv[from] && !hv[to]) return;
     const [fx, fy] = this.tileCenter(from), [tx, ty] = this.tileCenter(to);
     let dx = tx - fx; if (Math.abs(dx) > this.WW / 2) dx -= Math.sign(dx) * this.WW;
