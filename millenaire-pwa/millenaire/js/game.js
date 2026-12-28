@@ -789,7 +789,7 @@ function hasWonder(ci, w) { const cid = G.wonders[w]; return !!(cid && G.cities[
 function cityHas(c, b) { return c.buildings.includes(b); }
 
 // Rendement d'une case pour une ville
-function tileYield(tile, c, ci) {
+function tileYield(tile, c, ci, noPenalty = false) {
   const t = G.tiles[tile], def = TERRAIN[t.t];
   const owner = c ? c.owner : ci;
   const civ = G.civs[owner];
@@ -815,8 +815,13 @@ function tileYield(tile, c, ci) {
   }
   const gov = GOVS[civ.anarchy > 0 ? 'anarchy' : civ.gov];
   if (gov.tradeBonus && tr > 0) tr += 1;
-  if (gov.penalty) { if (f > 2) f--; if (s > 2) s--; if (tr > 2) tr--; }
+  if (gov.penalty && !noPenalty) { if (f > 2) f--; if (s > 2) s--; if (tr > 2) tr--; }
   return [f, s, tr];
+}
+// Despotisme / Anarchie : rendements perdus sur la case (« −1 » au-delà de 2), pour l'affichage
+function penaltyLoss(tile, c, ci) {
+  const a = tileYield(tile, c, ci), b = tileYield(tile, c, ci, true);
+  return [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
 }
 
 function cityWorkable(c, tile) {
@@ -860,6 +865,28 @@ function autoAssign(c) {
     if (!best) { c.specialists++; continue; }
     c.worked.push(best.t); food += best.y[0];
   }
+  // la production doit au moins payer l'entretien des unités (+1 pour avancer) :
+  // on échange des cases sans affamer la ville
+  const { unitCost } = unitUpkeep(c);
+  const yOf = t => (scored.find(o => o.t === t) || { y: tileYield(t, c) }).y;
+  let shields = tileYield(c.tile, c)[1] + c.worked.reduce((a, t) => a + yOf(t)[1], 0);
+  const target = unitCost + 1;
+  for (let guard = 0; shields < target && guard < c.size; guard++) {
+    let bw = -1, bu = null, bg = 0, bl = 1e9;
+    for (const w of c.worked) {
+      const yw = yOf(w);
+      for (const o of scored) {
+        if (c.worked.includes(o.t)) continue;
+        const gain = o.y[1] - yw[1]; if (gain <= 0) continue;
+        const f2 = food - yw[0] + o.y[0];
+        if (f2 < need && f2 < food) continue; // ne pas créer ou aggraver une famine
+        const loss = (yw[0] - o.y[0]) * 2.2 + (yw[2] - o.y[2]) * 1.3;
+        if (gain > bg || (gain === bg && loss < bl)) { bg = gain; bl = loss; bw = w; bu = o; }
+      }
+    }
+    if (!bu) break;
+    c.worked[c.worked.indexOf(bw)] = bu.t; food += bu.y[0] - yOf(bw)[0]; shields += bg;
+  }
 }
 function settlersFood(c) {
   let n = 0;
@@ -867,6 +894,23 @@ function settlersFood(c) {
   return n;
 }
 
+// Entretien des unités soutenues par la ville : boucliers (unités au-delà des gratuites) et nourriture (colons)
+function unitUpkeep(c) {
+  const civ = G.civs[c.owner];
+  const govId = civ.anarchy > 0 ? 'anarchy' : civ.gov;
+  const gov = GOVS[govId];
+  const sup = supportedUnits(c);
+  let free = gov.freeUnits, unitCost = 0, foodCost = 0;
+  const pool = gov.freeWorkerPool && sup.some(isWorkerUnit) ? freeWorkerPoolIds(c.owner, gov.freeWorkerPool) : null;
+  for (const u of sup) {
+    if (UNIT[u.type].flags.has('settle')) foodCost += govId === 'despotism' || govId === 'anarchy' ? 1 : 2;
+    if (gov.freeWorkers && isWorkerUnit(u)) continue; // ouvriers gratuits (Totalitarisme)
+    if (pool && pool.has(u.id)) continue;              // forfait d'ouvriers gratuits (Démocratie)
+    if (free > 0) { free--; continue; }
+    unitCost++;
+  }
+  return { unitCost, foodCost };
+}
 function supportedUnits(c) { return Object.values(G.units).filter(u => u.home === c.id); }
 const isWorkerUnit = u => { const fl = UNIT[u.type].flags; return fl.has('work') && !fl.has('settle'); };
 // Démocratie : les N plus anciens ouvriers de l'empire ne coûtent rien (forfait pour tout l'empire)
@@ -918,16 +962,7 @@ function cityStats(c) {
   if (G.wonders.pyramids === c.id) prodM += 0.25;
   shields = Math.floor(shields * prodM);
   // entretien des unités
-  const sup = supportedUnits(c);
-  let free = gov.freeUnits, unitCost = 0, foodCost = 0;
-  const pool = gov.freeWorkerPool && sup.some(isWorkerUnit) ? freeWorkerPoolIds(c.owner, gov.freeWorkerPool) : null;
-  for (const u of sup) {
-    if (UNIT[u.type].flags.has('settle')) foodCost += govId === 'despotism' || govId === 'anarchy' ? 1 : 2;
-    if (gov.freeWorkers && isWorkerUnit(u)) continue; // ouvriers gratuits (Totalitarisme)
-    if (pool && pool.has(u.id)) continue;              // forfait d'ouvriers gratuits (Démocratie)
-    if (free > 0) { free--; continue; }
-    unitCost++;
-  }
+  const { unitCost, foodCost } = unitUpkeep(c);
   // reconversion (Profit / Culture / Recherche) : 50 % des boucliers disponibles
   const convId = c.prod && c.prod.kind === 'convert' && CONVERSIONS[c.prod.id] ? c.prod.id : null;
   const conv = convId ? Math.floor(Math.max(0, shields - unitCost) * CONVERSION_RATE) : 0;
@@ -959,7 +994,7 @@ function cityStats(c) {
   // lassitude de guerre (république/démocratie) : unités offensives hors du territoire
   if (govId === 'republic' || govId === 'democracy') {
     let away = 0;
-    for (const u of sup) { const d = UNIT[u.type]; if (d.mil && d.a > 0 && tileOwner(u.tile) !== c.owner) away++; }
+    for (const u of supportedUnits(c)) { const d = UNIT[u.type]; if (d.mil && d.a > 0 && tileOwner(u.tile) !== c.owner) away++; }
     const k = Math.min(away * (govId === 'democracy' ? 2 : 1), content + happy);
     for (let i = 0; i < k; i++) { if (content > 0) { content--; unhappy++; } else if (happy > 0) { happy--; content++; } }
   }
@@ -1288,6 +1323,8 @@ function processCity(c) {
     else c.food = 0;
   }
   // production
+  // production entièrement absorbée par l'entretien des unités : prévenir le joueur (au plus tous les 5 tours)
+  if (civ.human && st.unitCost > 0 && st.shieldSurplus <= 0 && !st.disorder && G.turn - (c.stallWarn || -99) >= 5) { c.stallWarn = G.turn; EV.emit('upkeepStall', c, st); }
   if (st.shieldSurplus < 0) {
     // impossible de soutenir les unités : dissoudre une unité
     const u = supportedUnits(c).find(x => !UNIT[x.type].flags.has('settle'));

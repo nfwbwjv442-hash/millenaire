@@ -427,6 +427,7 @@ const UI = {
     const ow = tileOwner(tile);
     const lines = [];
     lines.push(h('div', { class: 'yields big' }, h('span', { class: 'y-f' }, '🌾 ' + f), h('span', { class: 'y-s' }, '⚒️ ' + s), h('span', { class: 'y-t' }, '🪙 ' + tr)));
+    { const loss = penaltyLoss(tile, null, G.human); if (loss.some(v => v > 0)) lines.push(h('p', { class: 'dim' }, `Despotisme : −1 ${['🌾', '⚒️', '🪙'].filter((_, k) => loss[k] > 0).join(' ')} (une case qui produirait plus de 2 en perd 1 ; la Monarchie supprime cette pénalité).`)); }
     const feats = [];
     if (t.sp >= 0) feats.push(def.sp[t.sp].icon + ' ' + def.sp[t.sp].name);
     if (t.river) feats.push('〰️ Rivière');
@@ -720,6 +721,7 @@ const UI = {
     EV.on('cantBuildSettlers', c => this.toast(`${c.name} doit atteindre 2 habitants pour former des colons.`, '🏕️', c.tile));
     EV.on('wonderLost', (c, id) => { if (c.owner === G.human) { this.toast(`${BUILD[id].name} a été construite ailleurs. ${c.name} doit choisir une autre production.`, '😞', c.tile, 5000); this.queue.push(() => this.chooseProduction(c, true)); } });
     EV.on('sold', (c, b) => c.owner === G.human && this.toast(`Trésor vide : ${BUILD[b].name} de ${c.name} a été vendu.`, '💸', c.tile, 5000));
+    EV.on('upkeepStall', (c, st) => { if (c.owner !== G.human) return; const text = `${c.name} : production à 0, tout part dans l’entretien de ${plural(st.unitCost, 'unité')}.`; this.toast(text, '⚒️', c.tile, 5500); this.report.push({ icon: '⚒️', text, tile: c.tile, bad: true, city: true }); });
     EV.on('disbanded', (c, u) => c.owner === G.human && this.toast(`${c.name} ne peut plus entretenir ${UNIT[u.type].name} : unité dissoute.`, '⚠️', c.tile));
     EV.on('barbarians', (ci, tile) => ci === G.human && this.toast('Des barbares ont été aperçus près de vos frontières !', '🪓', tile, 5000));
     EV.on('newGov', ci => { if (ci === G.human) { this.notify({ icon: '📜', title: 'Nouveau gouvernement', body: h('p', null, `Votre peuple adopte : ${GOVS[G.civs[ci].gov].name}. ${GOVS[G.civs[ci].gov].desc}`) }); this.updateHud(); } else if (G.civs[G.human].contact[ci]) this.toast(`Les ${G.civs[ci].name} adoptent : ${GOVS[G.civs[ci].gov].name}.`, '📜'); });
@@ -782,6 +784,7 @@ const UI = {
     mapCol.append(cit);
     mapCol.append(h('p', { class: 'hint' }, 'Touchez une case pour y placer ou retirer un travailleur.'));
     if (st.disorder) mapCol.append(h('p', { class: 'alert' }, '🔥 Désordre civil : plus de mécontents que d’heureux. Ajoutez du luxe, un temple ou des artistes.'));
+    if (c.worked.concat([c.tile]).some(t => penaltyLoss(t, c).some(v => v > 0))) mapCol.append(h('p', { class: 'hint' }, '« −1 » : sous le ' + GOVS[civ.anarchy > 0 ? 'anarchy' : civ.gov].name + ', une case qui produirait plus de 2 en perd 1. La Monarchie supprime cette pénalité.'));
     mapCol.append(h('button', { class: 'btn small', onclick: () => { c.manual = false; autoAssign(c); this.renderCity(); } }, '⚙️ Répartition automatique'));
     body.append(mapCol);
     // --- colonne infos
@@ -805,6 +808,8 @@ const UI = {
           if (await this.confirm('Acheter', `Achever ${prodName(c.prod)} pour ${bc} 🪙 ? (trésor : ${civ.gold} 🪙)`, 'Acheter')) { civ.gold -= bc; c.shields = Math.max(c.shields, prodCost(c.prod)); SFX.play('build'); this.renderCity(); this.updateHud(); }
         } }, bc > 0 ? `Acheter · ${bc} 🪙` : 'Terminé'); })() : null));
     info.append(prodBox);
+    if (st.unitCost > 0 && st.shieldSurplus <= 0 && !st.disorder && !isConv) info.append(h('p', { class: 'alert' },
+      `⚠️ Toute la production (${st.rawShields} ⚒️) part dans l’entretien de ${plural(st.unitCost, 'unité')}. Dissolvez ou rattachez des unités à une autre ville, ou faites travailler des forêts, collines et mines.`));
     // commerce
     info.append(h('div', { class: 'trade' },
       h('div', null, h('small', null, 'Commerce'), h('b', null, '🪙 ' + st.trade)),
@@ -883,6 +888,12 @@ const UI = {
       const [f, s, tr] = tileYield(t, c);
       if (t !== c.tile) { x.strokeStyle = 'rgba(255,230,150,.95)'; x.lineWidth = 1.8; x.beginPath(); x.moveTo(sx, sy - TH / 2 * z + 2); x.lineTo(sx + TW / 2 * z - 3, sy); x.lineTo(sx, sy + TH / 2 * z - 2); x.lineTo(sx - TW / 2 * z + 3, sy); x.closePath(); x.stroke(); }
       this.drawPips(x, sx, sy + (t === c.tile ? 10 * z : 0), z, f, s, tr);
+      // Despotisme : rendement amputé sur cette case
+      if (penaltyLoss(t, c).some(v => v > 0)) {
+        const lx = sx + TW * 0.26 * z, ly = sy - TH * 0.18 * z;
+        x.font = `700 ${Math.max(9, 8.5 * z)}px -apple-system,system-ui,sans-serif`; x.textAlign = 'center'; x.textBaseline = 'middle';
+        x.lineWidth = 3; x.strokeStyle = 'rgba(0,0,0,.85)'; x.strokeText('−1', lx, ly); x.fillStyle = '#ff8a7a'; x.fillText('−1', lx, ly); x.textBaseline = 'alphabetic';
+      }
     }
     cv.onclick = (e) => {
       const r = cv.getBoundingClientRect(); const px = e.clientX - r.left, py = e.clientY - r.top;
