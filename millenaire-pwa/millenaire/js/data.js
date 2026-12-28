@@ -1,6 +1,6 @@
 'use strict';
 // Version du jeu : affichée sur l'écran titre, reprise dans le nom du cache (sw.js) et du zip de mise à jour
-const GAME_VERSION = '4.0';
+const GAME_VERSION = '4.1';
 // ============================================================================
 //  MILLÉNAIRE — données de règles
 // ============================================================================
@@ -252,10 +252,13 @@ const SHIP_PARTS = [
 ].map(([id, name, icon, desc]) => ({ id, name, cost: SHIP_PART_COST, upkeep: 0, tech: 'spaceflight', req: null, desc, icon, wonder: false, ship: true }));
 const SHIP_PROGRAM = { id: 'apollo', name: 'Programme spatial', cost: 600, upkeep: 0, tech: 'spaceflight', req: null, icon: '🚀', wonder: false, ship: true,
   desc: `Ouvre le chantier du vaisseau spatial : ${SHIP_PARTS.length} composants à construire, puis ${SHIP_FLIGHT} tours de vol jusqu’à la victoire.` };
+// Satellite : même effet que Spoutnik, un par peuple, une fois Spoutnik lancé par quelqu'un (civ.satellite)
+const SATELLITE = { id: 'satellite', name: 'Satellite', cost: 600, upkeep: 0, tech: 'rocketry', req: null, icon: '📡', wonder: false, ship: true,
+  desc: 'Votre propre satellite, après Spoutnik : dévoile toute la carte et supprime le brouillard de guerre.' };
 // Durée de la partie (choix en début de partie ; « normale » pour les anciennes sauvegardes)
 const GAME_LENGTHS = { normale: { name: 'Normale', turns: 400 }, longue: { name: 'Longue', turns: 450 } };
 const BUILD_RES = { factory: 'coal', powerplant: 'oil' };
-const BUILD = Object.fromEntries([...BUILDINGS, ...WONDERS, SHIP_PROGRAM, ...SHIP_PARTS].map(b => [b.id, b]));
+const BUILD = Object.fromEntries([...BUILDINGS, ...WONDERS, SATELLITE, SHIP_PROGRAM, ...SHIP_PARTS].map(b => [b.id, b]));
 for (const [id, r] of Object.entries(BUILD_RES)) BUILD[id].res = r;
 
 // ---------------------------------------------------------------------------

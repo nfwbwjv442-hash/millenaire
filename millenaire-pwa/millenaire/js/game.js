@@ -276,12 +276,13 @@ function visibility(ci) {
   for (const u of Object.values(G.units)) if (u.owner === ci) for (const j of MAP.inRadius(u.tile, visionRadius(u))) vis[j] = 1;
   for (const c of Object.values(G.cities)) if (c.owner === ci) for (const j of MAP.inRadius(c.tile, 2)) vis[j] = 1;
   // Spoutnik : tout est visible ; la vision ordinaire reste dans G._near (animations, sons)
-  if (hasWonder(ci, 'sputnik')) { G._near[ci] = vis.slice(); vis.fill(1); }
+  if (hasSatellite(ci)) { G._near[ci] = vis.slice(); vis.fill(1); }
   G._visDirty[ci] = false;
   return vis;
 }
 // ce que le peuple voit de ses propres yeux, sans le satellite
-function nearVision(ci) { const vis = visibility(ci); return hasWonder(ci, 'sputnik') && G._near[ci] || vis; }
+function nearVision(ci) { const vis = visibility(ci); return hasSatellite(ci) && G._near[ci] || vis; }
+function hasSatellite(ci) { return !!G.civs[ci].satellite || hasWonder(ci, 'sputnik'); }
 function revealAll(ci) { G.civs[ci].known.fill(1); G._visDirty[ci] = true; }
 function markVisDirty() { for (let i = 0; i < G._visDirty.length; i++) G._visDirty[i] = true; }
 
@@ -1055,7 +1056,7 @@ function buildOptions(c) {
   const units = UNITS.filter(d => canBuildUnit(c.owner, d.id, c)).map(d => ({ kind: 'unit', id: d.id }));
   const blds = BUILDINGS.filter(b => canBuildBuilding(c, b.id)).map(b => ({ kind: 'build', id: b.id }));
   const wds = WONDERS.filter(b => canBuildBuilding(c, b.id)).map(b => ({ kind: 'build', id: b.id }));
-  const ship = [SHIP_PROGRAM, ...SHIP_PARTS].filter(b => canBuildBuilding(c, b.id)).map(b => ({ kind: 'build', id: b.id }));
+  const ship = [SATELLITE, SHIP_PROGRAM, ...SHIP_PARTS].filter(b => canBuildBuilding(c, b.id)).map(b => ({ kind: 'build', id: b.id }));
   return { units, blds, wds, ship };
 }
 
@@ -1063,18 +1064,20 @@ function buildOptions(c) {
 // Vaisseau spatial
 // ---------------------------------------------------------------------------
 function shipOf(ci) { return G.civs[ci].ship || { program: false, parts: [], launch: 0 }; }
-function shipHas(ci, id) { const s = shipOf(ci); return id === SHIP_PROGRAM.id ? s.program : s.parts.includes(id); }
+function shipHas(ci, id) { if (id === SATELLITE.id) return hasSatellite(ci); const s = shipOf(ci); return id === SHIP_PROGRAM.id ? s.program : s.parts.includes(id); }
 function shipReady(ci) { const s = shipOf(ci); return !s.launch && s.parts.length >= SHIP_PARTS.length; }
 function shipArrival(ci) { const s = shipOf(ci); return s.launch ? s.launch + SHIP_FLIGHT : 0; }
 // un exemplaire de chaque, construit dans une seule ville à la fois
 function canBuildShip(c, id) {
   const ci = c.owner;
   if (G.civs[ci].barbarian || shipHas(ci, id)) return false;
-  if (id !== SHIP_PROGRAM.id && !shipOf(ci).program) return false;
+  if (id === SATELLITE.id) { if (!G.wonders.sputnik) return false; }
+  else if (id !== SHIP_PROGRAM.id && !shipOf(ci).program) return false;
   if (c.prod && c.prod.kind === 'build' && c.prod.id === id) return true;
   return !civCities(ci).some(o => o.id !== c.id && o.prod && o.prod.kind === 'build' && o.prod.id === id);
 }
 function addShipPart(ci, id) {
+  if (id === SATELLITE.id) { G.civs[ci].satellite = true; revealAll(ci); return; }
   const civ = G.civs[ci], s = civ.ship = shipOf(ci);
   if (id === SHIP_PROGRAM.id) s.program = true; else if (!s.parts.includes(id)) s.parts.push(id);
 }
@@ -1395,6 +1398,9 @@ function processCity(c) {
   if (!c.prod) c.prod = defaultProduction(c);
   const p = c.prod;
   if (p.kind === 'build' && BUILD[p.id].wonder && G.wonders[p.id]) {
+    if (p.id === 'sputnik' && canBuildBuilding(c, SATELLITE.id)) { // devancé : le chantier continue, sans perte
+      c.prod = { kind: 'build', id: SATELLITE.id }; EV.emit('satelliteSwitch', c); return;
+    }
     EV.emit('wonderLost', c, p.id);
     c.prod = civ.human ? null : aiChooseProduction(c);
     if (!c.prod) c.prod = { kind: 'unit', id: bestUnitFor(c.owner, 'def', c) };

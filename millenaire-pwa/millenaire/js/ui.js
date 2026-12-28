@@ -674,10 +674,11 @@ const UI = {
       const mine = ci === G.human;
       this.notify({ icon: '💥', title: mine ? 'Votre vaisseau est perdu' : `Le vaisseau des ${G.civs[ci].name} est perdu`, body: h('p', null, mine ? 'Votre capitale est tombée pendant le vol. Le Programme spatial reste acquis, mais les composants sont à reconstruire.' : 'Leur capitale est tombée pendant le vol : la mission a échoué.') });
     });
+    EV.on('satelliteSwitch', c => c.owner === G.human && this.toast(`Spoutnik a été lancé ailleurs : ${c.name} poursuit avec votre propre satellite, sans perte de production.`, '📡', c.tile, 6000));
     EV.on('shipArrive', ci => this.toast(ci === G.human ? 'Votre vaisseau a atteint les étoiles !' : `Le vaisseau des ${G.civs[ci].name} a atteint les étoiles.`, '🚀', null, 5000));
     EV.on('built', (c, p, u) => {
       if (p.kind === 'build' && BUILD[p.id].ship) return this.shipBuilt(c, p.id);
-      if (p.id === 'sputnik') { R.dirty = true; R.miniDirty = true; }
+      if (p.id === 'sputnik' && c.owner === G.human) { R.dirty = true; R.miniDirty = true; }
       if (p.kind === 'build' && BUILD[p.id].wonder) {
         SFX.play('wonder');
         const mine = c.owner === G.human;
@@ -760,6 +761,12 @@ const UI = {
   // ============================================================== vaisseau spatial
   shipBuilt(c, id) {
     const ci = c.owner, civ = G.civs[ci], mine = ci === G.human, n = shipOf(ci).parts.length, b = BUILD[id];
+    if (id === SATELLITE.id) {
+      if (!mine) { if (G.civs[G.human].contact[ci]) this.toast(`Les ${civ.name} ont mis un satellite en orbite.`, b.icon, null, 4500); return; }
+      SFX.play('wonder'); R.dirty = true; R.miniDirty = true;
+      this.notify({ icon: b.icon, title: 'Satellite en orbite', cls: 'wonder-modal', body: h('p', null, `${c.name} a lancé votre satellite : le monde entier est sous vos yeux.`) });
+      this.queue.push(() => this.chooseProduction(c, true)); this.pump(); return;
+    }
     if (!mine) {
       if (!G.civs[G.human].contact[ci]) return;
       if (id === SHIP_PROGRAM.id) this.notify({ icon: '🚀', title: 'La course à l’espace', body: h('p', null, `Les ${civ.name} ont achevé leur Programme spatial et commencent à construire un vaisseau.`) });
@@ -1017,7 +1024,7 @@ const UI = {
     };
     const convs = Object.keys(CONVERSIONS).filter(id => canConvert(c.owner, id));
     body.append(this.resBar(G.human));
-    body.append(...sec('Unités', opts.units), ...sec('Bâtiments', opts.blds), ...sec('Vaisseau spatial', opts.ship), ...sec('Merveilles du monde', opts.wds));
+    body.append(...sec('Unités', opts.units), ...sec('Bâtiments', opts.blds), ...sec('Espace', opts.ship), ...sec('Merveilles du monde', opts.wds));
     if (convs.length) body.append(h('h3', null, 'Reconversion de la ville'), ...convs.map(convItem));
     // ce qui manque seulement d'une ressource : affiché grisé
     const blocked = [...UNITS.filter(d => d.res && !canBuildUnit(c.owner, d.id, c) && canBuildUnit(c.owner, d.id, c, true)).map(d => ({ kind: 'unit', id: d.id })),
@@ -1296,7 +1303,7 @@ const UI = {
   help() {
     this.modal({ title: 'Comment jouer', wide: true, body: h('div', { class: 'help' },
       h('h3', null, 'Le but'), h('p', null, 'Guidez votre peuple de l’an 4000 av. J.-C. jusqu’à l’ère spatiale. Vous gagnez en éliminant vos rivaux, en envoyant un vaisseau vers les étoiles, ou avec le meilleur score à la fin : an 2000 en partie normale (400 tours), an 2050 en partie longue (450 tours).'),
-      h('h3', null, 'Vaisseau spatial'), h('p', null, `Avec la Conquête spatiale, achevez le Programme spatial puis les ${SHIP_PARTS.length} composants, répartis entre vos villes (Menu → Vaisseau spatial). Après le lancement, le vol dure ${SHIP_FLIGHT} tours : si votre capitale tombe avant l’arrivée, le vaisseau est perdu. Vos rivaux courent aussi ! La merveille Spoutnik (Fusées) dévoile toute la carte.`),
+      h('h3', null, 'Vaisseau spatial'), h('p', null, `Avec la Conquête spatiale, achevez le Programme spatial puis les ${SHIP_PARTS.length} composants, répartis entre vos villes (Menu → Vaisseau spatial). Après le lancement, le vol dure ${SHIP_FLIGHT} tours : si votre capitale tombe avant l’arrivée, le vaisseau est perdu. Vos rivaux courent aussi ! La merveille Spoutnik (Fusées) dévoile toute la carte ; une fois qu’un peuple l’a lancée, les autres peuvent mettre en orbite leur propre satellite.`),
       h('h3', null, 'Commandes'), h('ul', null,
         h('li', null, 'Glissez pour déplacer la carte, pincez pour zoomer. Touchez la minicarte pour vous y rendre.'),
         h('li', null, 'Touchez une case voisine de l’unité sélectionnée pour la déplacer ou attaquer.'),
@@ -1443,6 +1450,7 @@ function techUnlocks(id) {
   for (const w of WONDERS) if (w.tech === id) out.push(w.icon + ' ' + w.name);
   for (const [gid, g] of Object.entries(GOVS)) if (g.tech === id) out.push('📜 ' + g.name);
   for (const cv of Object.values(CONVERSIONS)) if (cv.tech === id) out.push(cv.icon + ' Reconversion : ' + cv.name);
+  if (id === SATELLITE.tech) out.push(`${SATELLITE.icon} ${SATELLITE.name} (après Spoutnik)`);
   if (id === SHIP_PROGRAM.tech) out.push(`${SHIP_PROGRAM.icon} ${SHIP_PROGRAM.name}`, `🛸 Vaisseau spatial (${SHIP_PARTS.length} composants)`);
   if (id === 'bridges') out.push('🛤️ Routes sur rivières');
   if (id === MARINE_TECH) out.push('🏗️ Plateformes marines (+' + TERRAIN.ocean.mine + ' ⚒️ sur l’océan)');

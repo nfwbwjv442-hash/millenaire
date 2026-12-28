@@ -507,6 +507,8 @@ function aiChooseProduction(c) {
     const building = new Set(civCities(ci).map(x => x.prod && x.prod.id));
     const ws = WONDERS.filter(w => can(w.id) && !building.has(w.id));
     if (ws.length) prio.push([pick(ws).id, 5 + civ.aggression * -2 + rand() * 3]);
+    if (ws.some(w => w.id === 'sputnik')) prio.push(['sputnik', 12]);
+    if (can(SATELLITE.id)) prio.push([SATELLITE.id, 12]);
     if (can(SHIP_PROGRAM.id)) prio.push([SHIP_PROGRAM.id, 20]);
   }
   // vaisseau spatial : toutes les villes productives s'y mettent
