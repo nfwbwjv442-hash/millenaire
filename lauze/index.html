@@ -1,0 +1,54 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>Lauze &amp; Mousse</title>
+<meta name="claude:search" content="Jeu de stratégie en temps réel original, pour téléphone et ordinateur. On récolte cuivre et bois, on bâtit un village et on mène des troupes dans des vallées alpines d'automne, Ardoisiers contre Sylves champignons. Campagne de cinq missions et escarmouches contre l'ordinateur, graphismes dessinés en 2D vue de haut, brouillard de guerre. RTS, base building.">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<meta name="theme-color" content="#17293a">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Lauze">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="icon" href="icon-192.png">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="app">
+  <div id="view">
+    <canvas id="map" aria-label="Carte de la vallée"></canvas>
+    <div id="hud" hidden>
+      <div id="top">
+        <div id="res"><span><i class="cu"></i><b id="rc">0</b></span><span><i class="wo"></i><b id="rw">0</b></span><span id="rpw"><i class="po"></i><b id="rp">0/0</b></span></div>
+        <button class="sq" id="bmenu" aria-label="Menu"><svg class="i" viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
+      </div>
+      <div id="goals"></div>
+      <div id="toast" aria-live="polite"></div>
+      <div id="groups"></div>
+      <div id="side">
+        <button id="bidle" aria-label="Ouvrier inactif suivant"><svg class="i" viewBox="0 0 24 24"><path d="M5 20l8-8M9 6c4-3 9-2 11 3-3-2-5-2-7 0l-2-2z"/></svg><b></b></button>
+        <button id="barmy" aria-label="Sélectionner toute l'armée"><svg class="i" viewBox="0 0 24 24"><path d="M5 4l12 12M19 4L7 16M4 15l5 5M20 15l-5 5"/></svg></button>
+        <button id="bbox" aria-label="Sélection par cadre"><svg class="i" viewBox="0 0 24 24"><path d="M4 8V4h4M16 4h4v4M20 16v4h-4M8 20H4v-4" /></svg></button>
+        <button id="bnone" aria-label="Tout désélectionner"><svg class="i" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+      </div>
+      <div id="place" hidden><span></span><button class="no">Annuler</button><button class="yes">Bâtir</button></div>
+    </div>
+  </div>
+  <div id="panel" hidden>
+    <div id="mm"><canvas id="mini" width="128" height="128" aria-label="Minicarte"></canvas>
+      <div id="speed"><button id="bpause" aria-label="Pause"><svg class="i" viewBox="0 0 24 24"><path d="M8 5v14M16 5v14"/></svg></button><button id="bspd" aria-label="Vitesse du jeu">×1</button></div></div>
+    <div><div id="info"></div><div id="cmds"></div></div>
+  </div>
+</div>
+<div id="title" class="sheet"><div class="in"><h1>Lauze &amp; Mousse</h1><p>Une combe, deux peuples, un seul filon de cuivre.</p><div id="tbtn"></div></div></div>
+<div id="modal"></div>
+<script src="js/data.js"></script>
+<script src="js/sim.js"></script>
+<script src="js/ai.js"></script>
+<script src="js/art.js"></script>
+<script src="js/audio.js"></script>
+<script src="js/main.js"></script>
+</body>
+</html>
