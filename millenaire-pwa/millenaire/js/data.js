@@ -1,6 +1,6 @@
 'use strict';
 // Version du jeu : affichée sur l'écran titre, reprise dans le nom du cache (sw.js) et du zip de mise à jour
-const GAME_VERSION = '4.1';
+const GAME_VERSION = '4.2';
 // ============================================================================
 //  MILLÉNAIRE — données de règles
 // ============================================================================
@@ -126,7 +126,8 @@ const START_UNITS = ['archers', 'horsemen', 'phalanx'];
 // ---------------------------------------------------------------------------
 const UNITS_RAW = [
   ['settlers',  'Colons',         0, 1, 1, 20, 1, 30, null,           null,         'settle work nonmil', '🏕️'],
-  ['workers',   'Ouvriers',       0, 1, 1, 10, 1, 20, null,           null,         'work nonmil', '⛏️'],
+  ['workers',   'Ouvriers',       0, 1, 1, 10, 1, 20, null,           'engineers',  'work nonmil', '⛏️'],
+  ['engineers', 'Ingénieurs',     0, 2, 2, 20, 1, 40, 'industrialization', null,   'work nonmil fastwork', '👷'],
   ['explorer',  'Explorateur',    0, 1, 1, 10, 1, 20, 'seafaring',    null,         'nonmil allterrain explore', '🧭'],
   ['warriors',  'Guerriers',      1, 1, 1, 10, 1, 10, null,           'pikemen',    '', '🪓'],
   ['phalanx',   'Phalange',       1, 2, 1, 10, 1, 20, 'bronze',       'pikemen',    '', '🛡️'],

@@ -64,12 +64,30 @@ function newGame(opts) {
     if (G.diff >= 3 && idx > 0) createUnit(idx, 'settlers', s);
     // dégager les ruines autour du départ
     for (const j of MAP.inRadius(s, 3)) G.tiles[j].hut = 0;
+    balanceStart(s);
     civ.startTile = s;
     revealAround(idx, s, 2);
   });
   computeTerritory();
   EV.emit('newgame');
   return G;
+}
+
+// Départ équilibré : au plus un tiers de forêt, jungle ou marais autour du départ (rayon 3),
+// sinon les cases en trop deviennent prairies ou plaines (une civilisation coincée dans la forêt n'a ni commerce ni science)
+function balanceStart(s) {
+  const land = MAP.inRadius(s, 3).filter(j => isLand(j) && G.tiles[j].t !== 'glacier');
+  const thick = land.filter(j => ['forest', 'jungle', 'swamp'].includes(G.tiles[j].t))
+    .sort((a, b) => MAP.dist(s, a) - MAP.dist(s, b) || hash2(a, 17, G.seed) - hash2(b, 17, G.seed));
+  let extra = thick.length - Math.floor(land.length / 3);
+  for (const j of thick) {
+    if (extra <= 0) break;
+    const t = G.tiles[j];
+    if (t.sp >= 0 && MAP.dist(s, j) > 1) continue; // garder les ressources spéciales un peu plus loin
+    t.t = hash2(j, 23, G.seed) < 0.55 ? 'grass' : 'plains'; t.sp = -1;
+    extra--;
+  }
+  if (G.tiles[s].t === 'forest' || G.tiles[s].t === 'jungle' || G.tiles[s].t === 'swamp') { G.tiles[s].t = 'plains'; G.tiles[s].sp = -1; }
 }
 
 function makeCiv(def, idx, human, barbarian = false) {
@@ -343,7 +361,7 @@ function canBuildUnit(ci, type, city, ignoreRes = false) {
   if (d.tech && !civ.techs.includes(d.tech)) return false;
   if (d.res && !ignoreRes && resFree(ci)[d.res] <= 0 && !(city && city.prod && city.prod.id === type)) return false;
   if (d.sea && city && !isCoastal(city.tile)) return false;
-  if (d.obs) { const o = UNIT[d.obs]; if (o.tech && civ.techs.includes(o.tech) && type !== 'settlers' && type !== 'workers') return false; }
+  if (d.obs) { const o = UNIT[d.obs]; if (o.tech && civ.techs.includes(o.tech) && type !== 'settlers') return false; }
   if (type === 'settlers' && city && city.size < 2 && !(city.prod && city.prod.id === 'settlers')) return true;
   return true;
 }
@@ -1252,6 +1270,12 @@ function grantTech(ci, id, source) {
   civ.techs.push(id);
   if (civ.researching === id) { civ.researching = null; }
   EV.emit('tech', ci, id, source);
+  // révolution industrielle : tous les ouvriers deviennent des ingénieurs (deux fois plus rapides)
+  if (id === UNIT.engineers.tech) {
+    let n = 0;
+    for (const u of civUnits(ci)) if (u.type === 'workers') { u.type = 'engineers'; u.hp = UNIT.engineers.hp; n++; }
+    if (n) EV.emit('engineers', ci, n);
+  }
   // révolution possible
   if (!civ.human && ['monarchy', 'republic', 'democracy', 'conscription'].includes(id)) aiConsiderGov(ci);
 }
@@ -1312,6 +1336,8 @@ function workTime(kind, ter, tile, ci, idx) {
   if (kind === 'road' && tile && tile.river && ci != null && !G.civs[ci].techs.includes('bridges')) n *= 2;
   return n;
 }
+// vitesse de travail : 2 par tour pour les ingénieurs, 1 sinon
+function workRate(u) { return UNIT[u.type].flags.has('fastwork') ? 2 : 1; }
 function startWork(u, kind) {
   u.work = { kind, prog: 0 }; if (!u.order || u.order.type !== 'autowork') u.order = null; u.fort = 0; u.mv = 0;
 }
@@ -1319,7 +1345,7 @@ function progressWork(u) {
   const t = G.tiles[u.tile];
   const need = workTime(u.work.kind, t.t, t, u.owner, u.tile);
   // les ouvriers vétérans ou multiples accélèrent : on additionne les ouvriers sur la case
-  u.work.prog += 1;
+  u.work.prog += workRate(u);
   const helpers = unitsAt(u.tile).filter(x => x !== u && x.owner === u.owner && x.work && x.work.kind === u.work.kind);
   const total = u.work.prog + helpers.reduce((s, h) => s + h.work.prog, 0);
   if (total >= need) {

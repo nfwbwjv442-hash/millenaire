@@ -123,7 +123,7 @@ const UI = {
     if (canFoundCity(u)) out.push({ icon: '🏛️', label: 'Fonder', primary: true, fn: () => this.foundCityUI(u) });
     for (const k of workOptions(u)) {
       const lab = { road: ['🛤️', 'Route'], rail: ['🚂', 'Voie ferrée'], irr: ['💧', hasWaterAccess(u.tile) ? 'Irriguer' : 'Canal'], farm: ['🌾', 'Champs'], mine: G.tiles[u.tile].t === 'ocean' ? ['🏗️', 'Plateforme'] : ['⛏️', 'Mine'], clear: ['🪓', TERRAIN[G.tiles[u.tile].t].name === 'Forêt' ? 'Défricher' : 'Assécher'] }[k];
-      out.push({ icon: lab[0], label: `${lab[1]} (${workTime(k, G.tiles[u.tile].t, G.tiles[u.tile], u.owner, u.tile)})`, fn: () => { startWork(u, k); this.afterAction(u); } });
+      out.push({ icon: lab[0], label: `${lab[1]} (${Math.ceil(workTime(k, G.tiles[u.tile].t, G.tiles[u.tile], u.owner, u.tile) / workRate(u))})`, fn: () => { startWork(u, k); this.afterAction(u); } });
     }
     const here = cityAt(u.tile);
     // rattacher l'unité à la ville où elle se trouve : c'est désormais cette ville qui paie son entretien
@@ -754,6 +754,7 @@ const UI = {
       this.toast(`L’accord sur ${r.icon} ${r.name} avec les ${other.name} ${txt}.`, '📜');
     });
     EV.on('orderFailed', (u, why) => { if (u.owner === G.human && why === 'obstacle') this.toast(`${UNIT[u.type].name} s’arrête : obstacle sur le chemin.`, '⛔', u.tile, 2200); });
+    EV.on('engineers', (ci, n) => { if (ci === G.human) this.notify({ icon: '👷', title: 'Révolution industrielle', body: h('p', null, `Vos ${plural(n, 'ouvrier')} deviennent des ingénieurs : 2 mouvements et des travaux deux fois plus rapides.`), small: true }); });
     EV.on('upgraded', (u, old, how) => u.owner === G.human && this.toast(`${how === 'gold' ? 'Unité améliorée' : 'Atelier de Léonard'} : ${UNIT[old].name} → ${UNIT[u.type].name}`, how === 'gold' ? '⬆️' : '⚙️', u.tile));
     EV.on('exploreDone', (u, home) => u.owner === G.human && this.toast(home && u.order ? `${UNIT[u.type].name} : exploration terminée, retour vers ${home.name}.` : `${UNIT[u.type].name} : plus rien à explorer à portée.`, '🧭', u.tile));
   },

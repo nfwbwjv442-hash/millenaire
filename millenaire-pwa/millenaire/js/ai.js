@@ -153,10 +153,29 @@ function workValue(ci, tile, kind) {
   if (kind === 'road') v = TERRAIN[t.t].road && worked ? 5 : Object.values(G.cities).some(c => c.owner === ci && MAP.dist(c.tile, tile) === 1) ? 2 : 0;
   if (kind === 'mine' && tileResource(tile) && G._owner[tile] === ci) v += 12; // ressource stratégique
   if (kind === 'rail') v = worked ? 6 : Object.values(G.cities).some(c => c.owner === ci && MAP.dist(c.tile, tile) <= 2) ? 2 : 0;
-  if (kind === 'clear') v = t.t === 'swamp' ? 3 : t.t === 'jungle' ? 3 : 0;
+  if (kind === 'clear') v = clearValue(ci, tile);
   if (kind === 'farm') v = (t.t === 'grass' || t.t === 'plains') ? 9 : t.t === 'hills' ? 5 : 3;
   if (GOVS[G.civs[ci].gov].penalty && kind === 'irr' && t.t === 'grass' && t.sp < 0) v -= 3;
   if (worked) v *= 2;
+  return v;
+}
+// Défrichement (forêt → plaine, jungle/marais → prairie) : utile quand la ville voisine manque de nourriture
+// ou de commerce, ou étouffe dans les bois ; jamais sur une ressource spéciale
+function clearValue(ci, tile) {
+  const t = G.tiles[tile];
+  if (t.sp >= 0) return 0;
+  let c = null, bd = 9;
+  for (const x of Object.values(G.cities)) if (x.owner === ci) { const d = MAP.dist(x.tile, tile); if (d < bd) { bd = d; c = x; } }
+  if (!c || bd > 2) return 0;
+  const area = MAP.cityTiles(c.tile).filter(j => isLand(j));
+  const thick = area.filter(j => ['forest', 'jungle', 'swamp'].includes(G.tiles[j].t)).length;
+  const share = thick / Math.max(1, area.length);
+  const st = cityStats(c);
+  let v = 0;
+  if (t.t === 'jungle' || t.t === 'swamp') v = 5;                 // 1 🌾 → 2 🌾 (prairie)
+  else if (share > 0.4 || st.foodSurplus <= 1 || st.trade < c.size) v = 4; // forêt → plaine, irrigable et commerçante avec une route
+  if (share > 0.55) v += 3;                                       // ville étouffée par la forêt
+  if (t.t === 'forest' && share < 0.25) v = 0;                    // garder quelques forêts pour la production
   return v;
 }
 function bestWorkNear(u) {
@@ -469,8 +488,9 @@ function aiChooseProduction(c) {
   const maxCities = Math.min({ petite: 10, normale: 14, grande: 20 }[G.opts.size] || 14, (AI_HAPPY_CITIES[civ.gov] || 8) + 2);
   if (c.size >= 2 && st.foodSurplus >= 1 && settlers < Math.max(1, Math.ceil(ncity / 3)) && ncity < maxCities && hasExpansionRoom(ci) && !(threat > 0))
     return { kind: 'unit', id: 'settlers' };
-  const workers = units.filter(u => u.type === 'workers').length + civCities(ci).filter(x => x !== c && x.prod && x.prod.id === 'workers').length;
-  if (workers < Math.ceil(ncity * 0.7) && c.size >= 2) return { kind: 'unit', id: 'workers' };
+  const workerType = canBuildUnit(ci, 'engineers', c) ? 'engineers' : 'workers';
+  const workers = units.filter(u => isWorkerUnit(u)).length + civCities(ci).filter(x => x !== c && x.prod && (x.prod.id === 'workers' || x.prod.id === 'engineers')).length;
+  if (workers < Math.ceil(ncity * 0.7) && c.size >= 2) return { kind: 'unit', id: workerType };
   // guerre : unités offensives
   const attackers = units.filter(u => UNIT[u.type].mil && UNIT[u.type].a > UNIT[u.type].d && !UNIT[u.type].sea).length;
   if (war && attackers < ncity * (1 + civ.aggression) && rand() < 0.55 + civ.aggression * 0.3) {
