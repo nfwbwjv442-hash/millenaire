@@ -152,6 +152,8 @@ function deserialize(s) {
     if (s && UNIT[s.type].carry) u.tile = s.tile;
     else u.carriedBy = 0;
   }
+  // parties d'avant 4.2 où l'Industrialisation est déjà connue : conversion gratuite des ouvriers
+  G.civs.forEach((c, i) => { if (c.techs.includes(UNIT.engineers.tech)) workersToEngineers(i); });
   initRuntime();
   // une unité terrestre perdue en mer sans navire rentre dans sa ville la plus proche
   for (const u of Object.values(G.units)) {
@@ -1264,6 +1266,13 @@ function researchable(ci) {
   const civ = G.civs[ci];
   return TECHS.filter(t => !civ.techs.includes(t.id) && t.req.every(r => civ.techs.includes(r)));
 }
+// ouvriers → ingénieurs (unités et productions en cours) ; renvoie le nombre d'unités converties
+function workersToEngineers(ci) {
+  let n = 0;
+  for (const u of Object.values(G.units)) if (u.owner === ci && u.type === 'workers') { u.type = 'engineers'; u.hp = UNIT.engineers.hp; n++; }
+  for (const c of Object.values(G.cities)) if (c.owner === ci && c.prod && c.prod.id === 'workers') c.prod.id = 'engineers';
+  return n;
+}
 function grantTech(ci, id, source) {
   const civ = G.civs[ci];
   if (civ.techs.includes(id)) return;
@@ -1272,8 +1281,7 @@ function grantTech(ci, id, source) {
   EV.emit('tech', ci, id, source);
   // révolution industrielle : tous les ouvriers deviennent des ingénieurs (deux fois plus rapides)
   if (id === UNIT.engineers.tech) {
-    let n = 0;
-    for (const u of civUnits(ci)) if (u.type === 'workers') { u.type = 'engineers'; u.hp = UNIT.engineers.hp; n++; }
+    const n = workersToEngineers(ci);
     if (n) EV.emit('engineers', ci, n);
   }
   // révolution possible
